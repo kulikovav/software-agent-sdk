@@ -17,6 +17,7 @@ from starlette.routing import Match
 
 from openhands.agent_server.api import add_domain_error_handler, create_app
 from openhands.agent_server.config import Config
+from openhands.agent_server.conversation_registry import ConversationRegistry
 from openhands.agent_server.conversation_router import (
     conversation_catalog_router,
     get_conversation,
@@ -46,6 +47,7 @@ from openhands.agent_server.server_context import server_context_of
 from openhands.sdk import LLM, Agent
 from openhands.sdk.conversation.request import ConversationContainerOptions
 from openhands.sdk.conversation.state import ConversationState
+from openhands.sdk.errors import Unavailable
 from openhands.sdk.git.utils import run_git_command
 from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
 from openhands.sdk.secret import LookupSecret
@@ -1263,3 +1265,16 @@ def test_docker_session_socket_accepts_session_key_first_message(docker_socket_a
         ws.receive()
 
     assert bridged == [f"/sockets/session/{conversation_id}"]
+
+
+def test_a_host_local_registry_cannot_serve_container_routes(tmp_path):
+    config = Config(
+        conversation_runtime="local",
+        conversations_path=tmp_path / "conversations",
+        workspace_path=tmp_path / "workspaces",
+        secret_key=SecretStr("outer-key"),
+    )
+    registry = ConversationRegistry(config, ServerStores.from_config(config))
+
+    with pytest.raises(Unavailable):
+        routers.get_registry(registry)

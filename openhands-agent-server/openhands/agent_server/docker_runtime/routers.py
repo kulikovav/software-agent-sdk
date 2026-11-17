@@ -22,6 +22,10 @@ from openhands.agent_server.dependencies import (
     get_conversation_registry,
     get_conversation_service,
 )
+from openhands.agent_server.docker_runtime.driver import (
+    ConversationDriver,
+    is_conversation_driver,
+)
 from openhands.agent_server.docker_runtime.mediation import materialize_secrets
 from openhands.agent_server.docker_runtime.proxy import (
     bridge_websocket,
@@ -30,7 +34,6 @@ from openhands.agent_server.docker_runtime.proxy import (
 )
 from openhands.agent_server.docker_runtime.registry import (
     ConversationContainer,
-    DockerConversationRegistry,
     RuntimeExpiredError,
 )
 from openhands.agent_server.event_router import require_feature_enabled
@@ -76,14 +79,14 @@ from openhands.sdk.workspace import LocalWorkspace
 logger = get_logger(__name__)
 
 
-def get_registry(registry: ConversationRegistry) -> DockerConversationRegistry:
-    if not isinstance(registry, DockerConversationRegistry):
+def get_registry(registry: ConversationRegistry) -> ConversationDriver:
+    if not is_conversation_driver(registry):
         raise Unavailable("Docker conversation runtime is unavailable")
     return registry
 
 
 def _is_conversation_archived(
-    registry: DockerConversationRegistry, conversation_id: UUID
+    registry: ConversationDriver, conversation_id: UUID
 ) -> bool:
     try:
         metadata_path = registry.conversation_dir(conversation_id) / "meta.json"
@@ -97,7 +100,7 @@ def _is_conversation_archived(
 
 
 async def _container(
-    registry: DockerConversationRegistry, conversation_id: UUID
+    registry: ConversationDriver, conversation_id: UUID
 ) -> ConversationContainer:
     if not registry.provisioning.manifest_path(conversation_id).is_file():
         raise NotFound("Conversation not found")
@@ -123,7 +126,7 @@ def _upstream_path(request: Request, path: str) -> str:
 
 
 async def _proxy_with_session(
-    registry: DockerConversationRegistry,
+    registry: ConversationDriver,
     conversation_id: UUID,
     container: ConversationContainer,
     request: Request,
@@ -218,7 +221,7 @@ async def start_conversation(
 
 async def start_docker_conversation(
     body: dict[str, Any],
-    registry: DockerConversationRegistry,
+    registry: ConversationDriver,
     *,
     include_skills: bool = False,
 ) -> tuple[int, Any, UUID]:
@@ -319,7 +322,7 @@ async def start_docker_conversation(
 
 
 async def _prepare_forward(
-    body: dict[str, Any], registry: DockerConversationRegistry, *, existing: bool
+    body: dict[str, Any], registry: ConversationDriver, *, existing: bool
 ) -> tuple[
     Callable[[Cipher], dict[str, Any]],
     LaunchedAgentProfile | None,
@@ -432,7 +435,7 @@ async def reprovision_runtime(
 
 async def _set_archive_state(
     conversation_id: UUID,
-    registry: DockerConversationRegistry,
+    registry: ConversationDriver,
     conversation_service: ConversationService,
     *,
     archived: bool,
@@ -644,7 +647,8 @@ async def _proxy_socket(
 
     if not await _accept_authenticated_websocket(websocket, session_api_key, config):
         return
-    if not isinstance(registry, DockerConversationRegistry):
+    registry = websocket.app.state.conversation_registry
+    if not is_conversation_driver(registry):
         await websocket.close(code=1011)
         return
     try:
