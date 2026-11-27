@@ -31,16 +31,23 @@ def _agent(*tools: Tool) -> Agent:
     return Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=list(tools))
 
 
-def test_the_executable_plugins_config_is_the_first_non_empty_one():
-    plugins = [
-        PluginSource(source="github:acme/primary", config=None),
-        PluginSource(source="github:acme/other", config={"mode": "fast"}),
-        PluginSource(source="github:acme/last", config={"mode": "slow"}),
-    ]
+def test_the_executable_plugins_config_is_produced():
+    primary = PluginSource(source="github:acme/primary", config={"mode": "fast"})
+    required = PluginSource(source="github:acme/required", config={"mode": "slow"})
 
-    assert plugin_config(plugins) == {"mode": "fast"}
+    assert plugin_config([primary, required]) == {"mode": "fast"}
+    assert plugin_config([primary]) == {"mode": "fast"}
     assert plugin_config([]) is None
     assert plugin_config(None) is None
+
+
+def test_a_required_plugins_config_is_not_the_executable_plugins_config():
+    plugins = [
+        PluginSource(source="github:acme/primary", config=None),
+        PluginSource(source="github:acme/required", config={"mode": "wrong"}),
+    ]
+
+    assert plugin_config(plugins) is None
 
 
 def test_each_conversation_gets_a_distinct_private_copy(tmp_path):
