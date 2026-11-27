@@ -958,34 +958,71 @@ async def test_two_conversations_in_one_workspace_get_different_configs(
         return service
 
     ids = [uuid4(), uuid4()]
+
+    def request(index: int, conversation_id):
+        return StartConversationRequest(
+            agent=Agent(
+                llm=LLM(model="gpt-4o", usage_id="test-llm"),
+                tools=[Tool(name="terminal")],
+            ),
+            workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+            confirmation_policy=NeverConfirm(),
+            conversation_id=conversation_id,
+            plugins=[
+                PluginSource(
+                    source="github:acme/automation",
+                    config={"whose": index},
+                )
+            ],
+        )
+
     with patch.object(
         conversation_service,
         "_start_event_service",
         side_effect=fake_start_event_service,
     ):
-        for index, conversation_id in enumerate(ids):
-            await conversation_service.start_conversation(
-                StartConversationRequest(
-                    agent=Agent(
-                        llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                        tools=[Tool(name="terminal")],
-                    ),
-                    workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-                    confirmation_policy=NeverConfirm(),
-                    conversation_id=conversation_id,
-                    plugins=[
-                        PluginSource(
-                            source="github:acme/automation",
-                            config={"whose": index},
-                        )
-                    ],
-                )
+        await asyncio.gather(
+            *(
+                conversation_service.start_conversation(request(index, conversation_id))
+                for index, conversation_id in enumerate(ids)
             )
+        )
 
     first, second = (captured[str(conversation_id)] for conversation_id in ids)
     assert first != second
     assert json.loads(Path(first).read_text()) == {"whose": 0}
     assert json.loads(Path(second).read_text()) == {"whose": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_config_that_cannot_be_written_leaves_no_conversation(
+    conversation_service, tmp_path, monkeypatch
+):
+    """A config write failure refuses the start, before any record exists."""
+    marker = "CONFIGVALUEMARKER"
+    workspace_dir = tmp_path / "workspace"
+
+    def fail_write(config, workspace, conversation_id):  # noqa: ARG001
+        raise AgentLaunchError("The plugin configuration could not be written")
+
+    monkeypatch.setattr(
+        "openhands.agent_server.conversation_service.write_plugin_config",
+        fail_write,
+    )
+    request = StartConversationRequest(
+        agent=Agent(
+            llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[Tool(name="terminal")]
+        ),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        plugins=[PluginSource(source="github:acme/automation", config={"t": marker})],
+    )
+
+    with pytest.raises(AgentLaunchError) as caught:
+        await conversation_service.start_conversation(request)
+
+    assert marker not in str(caught.value)
+    assert await conversation_service.count_conversations() == 0
 
 
 @pytest.mark.asyncio
