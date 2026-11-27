@@ -1969,10 +1969,7 @@ class ConversationService:
                 settings.misc_settings,
             )
 
-        # A governed plugin start carries the executable plugin's install-time
-        # config. Write one private copy for this conversation and point its
-        # terminal at it, the same AUTOMATION_CONFIG_PATH contract the stock
-        # runner exports. A start with no config is unchanged.
+        # LocalWorkspace only: write the config and point the terminal at it.
         config = plugin_config(request.plugins)
         if config is not None and isinstance(workspace, LocalWorkspace):
             config_path = await asyncio.to_thread(

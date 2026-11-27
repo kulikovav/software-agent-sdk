@@ -129,8 +129,8 @@ export interface PluginSource {
   repo_path?: string | null;
   /**
    * Install-time configuration a plugin-backed automation stores. The stock
-   * runner renders it into the command; a governed start writes it as a
-   * private per-conversation file and names it in the terminal's
+   * runner renders it into the command; a governed start on a local workspace
+   * writes it as a per-conversation file and names it in the terminal's
    * `AUTOMATION_CONFIG_PATH`.
    */
   config?: Record<string, unknown> | null;

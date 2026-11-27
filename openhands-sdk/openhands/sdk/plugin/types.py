@@ -52,10 +52,10 @@ class PluginSource(BaseModel):
         description=(
             "Install-time configuration a plugin-backed automation stores. It "
             "rides a conversation start for the stock runner, which renders "
-            "its values into the command. A governed start writes it as a "
-            "private per-conversation file and names it in the terminal's "
-            "AUTOMATION_CONFIG_PATH, the same variable the stock runner "
-            "exports. Unset leaves the plugin's defaults."
+            "its values into the command. A governed start on a local "
+            "workspace writes it as a per-conversation file and names it in "
+            "the terminal's AUTOMATION_CONFIG_PATH, the same variable the "
+            "stock runner exports. Unset leaves the plugin's defaults."
         ),
     )
 

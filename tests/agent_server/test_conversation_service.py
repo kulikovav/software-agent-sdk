@@ -891,7 +891,7 @@ async def test_a_failed_record_start_stops_the_bundle_entrypoint(
 async def test_start_conversation_writes_a_plugin_config_and_points_the_terminal_at_it(
     conversation_service, tmp_path
 ):
-    """A plugin start's config lands in a private per-conversation copy."""
+    """A plugin start's config lands in a per-conversation copy."""
     workspace_dir = tmp_path / "workspace"
     conversation_id = uuid4()
     request = StartConversationRequest(
