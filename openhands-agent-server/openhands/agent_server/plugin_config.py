@@ -3,14 +3,14 @@
 A governed plugin start carries the executable plugin's install-time ``config``
 on its plugin source. The stock runner writes the same value as
 ``.automation/config.json`` and exports ``AUTOMATION_CONFIG_PATH``; a script
-runner reads the file that variable names. A governed run has no stock runner,
-so the server writes one private copy per conversation and registers the path
-for that conversation's terminal.
+runner reads the file that variable names. A governed start on a local
+workspace has no stock runner, so the server writes one per-conversation copy
+and registers the path for that conversation's terminal.
 
 The copy lives under the conversation's own workspace and its own id, so two
 conversations never share a file even when they share a working directory. The
-values are data: nothing here logs them, and a failure names neither the config
-nor the workspace.
+values are data: nothing here logs them, and the raised message names neither
+the config nor the workspace.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from openhands.sdk.tool.defaults import canonical_tool_name
 AUTOMATION_DIRNAME: Final[str] = ".automation"
 CONFIG_DIRNAME: Final[str] = "conversations"
 CONFIG_FILENAME: Final[str] = "config.json"
-# The name the stock runner exports and every script runner reads.
+# The name the stock runner exports and a script runner reads.
 CONFIG_PATH_ENV: Final[str] = "AUTOMATION_CONFIG_PATH"
 
 
@@ -40,8 +40,7 @@ def plugin_config(plugins: Sequence[PluginSource] | None) -> dict[str, Any] | No
     """The executable plugin's install-time config, or None when it has none.
 
     Only ``plugins[0]`` is the executable plugin. A later source is a runtime
-    plugin, so its config must never stand in for the executable one. A start
-    with no config is unchanged.
+    plugin, so its config must never stand in for the executable one.
     """
     if not plugins or not plugins[0].config:
         return None
@@ -65,9 +64,10 @@ def write_plugin_config(
     workspace: str | Path,
     conversation_id: str | uuid.UUID,
 ) -> Path:
-    """Write ``config`` as a private per-conversation file and return its path.
+    """Write ``config`` as a per-conversation file and return its path.
 
-    The directory is owner-only and the file is owner-read/write, written to a
+    The server writes this file for a governed start on a local workspace. The
+    directory is owner-only and the file is owner-read/write, written to a
     temporary name and renamed, so a concurrent reader never sees a partial
     file. The value is written as given; validating it belongs to the service
     that produced it.
