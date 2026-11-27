@@ -39,14 +39,13 @@ CONFIG_PATH_ENV: Final[str] = "AUTOMATION_CONFIG_PATH"
 def plugin_config(plugins: Sequence[PluginSource] | None) -> dict[str, Any] | None:
     """The executable plugin's install-time config, or None when it has none.
 
-    The first plugin that carries a non-empty config is the executable one:
-    a plugin run's other sources are runtime plugins. A start with no config
-    is unchanged.
+    Only ``plugins[0]`` is the executable plugin. A later source is a runtime
+    plugin, so its config must never stand in for the executable one. A start
+    with no config is unchanged.
     """
-    for plugin in plugins or ():
-        if plugin.config:
-            return dict(plugin.config)
-    return None
+    if not plugins or not plugins[0].config:
+        return None
+    return dict(plugins[0].config)
 
 
 def plugin_config_path(workspace: str | Path, conversation_id: str | uuid.UUID) -> Path:
