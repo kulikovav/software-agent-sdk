@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import socket
+import stat
 import tarfile
 import tempfile
 import threading
@@ -45,6 +46,10 @@ from openhands.agent_server.models import (
     StoredConversation,
     UpdateConversationRequest,
 )
+from openhands.agent_server.plugin_config import (
+    CONFIG_PATH_ENV,
+    plugin_config_path,
+)
 from openhands.agent_server.utils import safe_rmtree as _safe_rmtree
 from openhands.sdk import LLM, Agent, AgentBase, Message, Tool
 from openhands.sdk.agent.acp_agent import ACPAgent
@@ -68,6 +73,7 @@ from openhands.sdk.launch import AgentLaunchError
 from openhands.sdk.llm import MessageToolCall, TextContent
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.mcp.config import dump_mcp_config
+from openhands.sdk.plugin import PluginSource
 from openhands.sdk.secret import SecretSource, StaticSecret
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.security.risk import SecurityRisk
@@ -879,6 +885,149 @@ async def test_a_failed_record_start_stops_the_bundle_entrypoint(
         await conversation_service.start_conversation(request)
 
     assert bash_events.stopped == [bash_events.command.id]
+
+
+@pytest.mark.asyncio
+async def test_start_conversation_writes_a_plugin_config_and_points_the_terminal_at_it(
+    conversation_service, tmp_path
+):
+    """A plugin start's config lands in a private per-conversation copy."""
+    workspace_dir = tmp_path / "workspace"
+    conversation_id = uuid4()
+    request = StartConversationRequest(
+        agent=Agent(
+            llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[Tool(name="terminal")]
+        ),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        conversation_id=conversation_id,
+        plugins=[
+            PluginSource(source="github:acme/automation", config={"mode": "fast"})
+        ],
+    )
+
+    captured: dict[str, Any] = {}
+
+    async def fake_start_event_service(stored: StoredConversation, **kwargs):
+        captured["agent"] = kwargs["launched"].agent
+        service = AsyncMock(spec=EventService)
+        service.stored = stored
+        service.get_state.return_value = ConversationState(
+            id=stored.id,
+            agent=captured["agent"],
+            workspace=stored.workspace,
+            execution_status=ConversationExecutionStatus.IDLE,
+            confirmation_policy=stored.confirmation_policy,
+        )
+        return service
+
+    with patch.object(
+        conversation_service,
+        "_start_event_service",
+        side_effect=fake_start_event_service,
+    ):
+        await conversation_service.start_conversation(request)
+
+    path = plugin_config_path(workspace_dir, conversation_id)
+    assert json.loads(path.read_text()) == {"mode": "fast"}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    [terminal] = captured["agent"].tools
+    assert terminal.params["env"] == {CONFIG_PATH_ENV: str(path)}
+
+
+@pytest.mark.asyncio
+async def test_two_conversations_in_one_workspace_get_different_configs(
+    conversation_service, tmp_path
+):
+    """Concurrent conversations never share a config copy, nor a locator."""
+    workspace_dir = tmp_path / "workspace"
+    captured: dict[str, str] = {}
+
+    async def fake_start_event_service(stored: StoredConversation, **kwargs):
+        [terminal] = kwargs["launched"].agent.tools
+        captured[str(stored.id)] = terminal.params["env"][CONFIG_PATH_ENV]
+        service = AsyncMock(spec=EventService)
+        service.stored = stored
+        service.get_state.return_value = ConversationState(
+            id=stored.id,
+            agent=kwargs["launched"].agent,
+            workspace=stored.workspace,
+            execution_status=ConversationExecutionStatus.IDLE,
+            confirmation_policy=stored.confirmation_policy,
+        )
+        return service
+
+    ids = [uuid4(), uuid4()]
+    with patch.object(
+        conversation_service,
+        "_start_event_service",
+        side_effect=fake_start_event_service,
+    ):
+        for index, conversation_id in enumerate(ids):
+            await conversation_service.start_conversation(
+                StartConversationRequest(
+                    agent=Agent(
+                        llm=LLM(model="gpt-4o", usage_id="test-llm"),
+                        tools=[Tool(name="terminal")],
+                    ),
+                    workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+                    confirmation_policy=NeverConfirm(),
+                    conversation_id=conversation_id,
+                    plugins=[
+                        PluginSource(
+                            source="github:acme/automation",
+                            config={"whose": index},
+                        )
+                    ],
+                )
+            )
+
+    first, second = (captured[str(conversation_id)] for conversation_id in ids)
+    assert first != second
+    assert json.loads(Path(first).read_text()) == {"whose": 0}
+    assert json.loads(Path(second).read_text()) == {"whose": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_start_without_a_plugin_config_writes_nothing(
+    conversation_service, tmp_path
+):
+    """A plugin start with no config leaves the workspace and agent alone."""
+    workspace_dir = tmp_path / "workspace"
+    request = StartConversationRequest(
+        agent=Agent(
+            llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[Tool(name="terminal")]
+        ),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        plugins=[PluginSource(source="github:acme/automation")],
+    )
+
+    captured: dict[str, Any] = {}
+
+    async def fake_start_event_service(stored: StoredConversation, **kwargs):
+        captured["agent"] = kwargs["launched"].agent
+        service = AsyncMock(spec=EventService)
+        service.stored = stored
+        service.get_state.return_value = ConversationState(
+            id=stored.id,
+            agent=captured["agent"],
+            workspace=stored.workspace,
+            execution_status=ConversationExecutionStatus.IDLE,
+            confirmation_policy=stored.confirmation_policy,
+        )
+        return service
+
+    with patch.object(
+        conversation_service,
+        "_start_event_service",
+        side_effect=fake_start_event_service,
+    ):
+        await conversation_service.start_conversation(request)
+
+    assert not (workspace_dir / ".automation").exists()
+    [terminal] = captured["agent"].tools
+    assert "env" not in terminal.params
 
 
 @pytest.mark.asyncio

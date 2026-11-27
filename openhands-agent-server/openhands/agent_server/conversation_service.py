@@ -78,6 +78,12 @@ from openhands.agent_server.persistence import (
     ServerStores,
     run_store,
 )
+from openhands.agent_server.plugin_config import (
+    CONFIG_PATH_ENV,
+    plugin_config,
+    with_terminal_env,
+    write_plugin_config,
+)
 from openhands.agent_server.project_service import ProjectService
 from openhands.agent_server.project_wake import project_sender_line
 from openhands.agent_server.pub_sub import Subscriber
@@ -1961,6 +1967,22 @@ class ConversationService:
                 apply_git_identity,
                 Path(workspace.working_dir),
                 settings.misc_settings,
+            )
+
+        # A governed plugin start carries the executable plugin's install-time
+        # config. Write one private copy for this conversation and point its
+        # terminal at it, the same AUTOMATION_CONFIG_PATH contract the stock
+        # runner exports. A start with no config is unchanged.
+        config = plugin_config(request.plugins)
+        if config is not None and isinstance(workspace, LocalWorkspace):
+            config_path = await asyncio.to_thread(
+                write_plugin_config,
+                config,
+                workspace.working_dir,
+                conversation_id,
+            )
+            launched = launched.with_agent(
+                with_terminal_env(launched.agent, {CONFIG_PATH_ENV: str(config_path)})
             )
 
         # The server may resolve built-in tools that the creating client does not

@@ -58,6 +58,15 @@ class LaunchedAgent:
         if self._token is not _FINALIZE_TOKEN:
             raise TypeError("LaunchedAgent is built only by finalize()")
 
+    def with_agent(self, agent: AgentBase) -> LaunchedAgent:
+        """Return this launch with another agent, keeping its profile.
+
+        The server uses this for a launch-time setting that depends on the
+        workspace it resolves after ``finalize``, such as the terminal
+        environment that locates a delivered plugin config.
+        """
+        return LaunchedAgent(agent=agent, profile=self.profile, _token=_FINALIZE_TOKEN)
+
 
 LaunchSource = ResolvedLaunch | AgentBase
 
