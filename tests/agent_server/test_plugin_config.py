@@ -25,6 +25,7 @@ from openhands.agent_server.plugin_config import (
 from openhands.sdk import LLM, Agent, Tool
 from openhands.sdk.launch import AgentLaunchError
 from openhands.sdk.plugin import PluginSource
+from tests.platform_utils import symlink_or_skip
 
 
 def _agent(*tools: Tool) -> Agent:
@@ -64,6 +65,8 @@ def test_each_conversation_gets_a_distinct_private_copy(tmp_path):
     assert str(first) in first_path.parts
     assert stat.S_IMODE(first_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(first_path.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(first_path.parent.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(first_path.parent.parent.parent.stat().st_mode) == 0o700
 
 
 def test_a_failed_write_names_neither_the_config_nor_the_workspace(tmp_path):
@@ -85,6 +88,34 @@ def test_a_conversation_id_cannot_escape_the_workspace(tmp_path):
     assert not Path(tmp_path, "escaped").exists()
 
 
+def test_a_planted_automation_symlink_is_refused(tmp_path):
+    """A cloned repository can plant ``.automation`` as a link to elsewhere."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    symlink_or_skip(outside, workspace / ".automation")
+
+    with pytest.raises(AgentLaunchError):
+        write_plugin_config({"token": "planted"}, workspace, uuid4())
+
+    assert list(outside.iterdir()) == []
+
+
+def test_a_planted_conversations_symlink_is_refused(tmp_path):
+    """The same plant one level deeper, inside a real ``.automation``."""
+    workspace = tmp_path / "workspace"
+    (workspace / ".automation").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    symlink_or_skip(outside, workspace / ".automation" / "conversations")
+
+    with pytest.raises(AgentLaunchError):
+        write_plugin_config({"token": "planted"}, workspace, uuid4())
+
+    assert list(outside.iterdir()) == []
+
+
 def test_the_terminal_tool_carries_the_locator_and_other_tools_do_not():
     agent = _agent(Tool(name="file_editor"), Tool(name="terminal"))
 
@@ -95,6 +126,15 @@ def test_the_terminal_tool_carries_the_locator_and_other_tools_do_not():
     assert terminal.params["env"] == {CONFIG_PATH_ENV: "/workspace/.automation/c"}
     # The input agent is untouched.
     assert agent.tools[1].params == {}
+
+
+def test_a_terminal_tool_named_by_its_class_also_gets_the_locator():
+    agent = _agent(Tool(name="TerminalTool"))
+
+    updated = with_terminal_env(agent, {CONFIG_PATH_ENV: "/c"})
+
+    [terminal] = updated.tools
+    assert terminal.params["env"] == {CONFIG_PATH_ENV: "/c"}
 
 
 def test_an_agent_without_a_terminal_tool_is_unchanged():

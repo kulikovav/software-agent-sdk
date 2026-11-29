@@ -4,13 +4,13 @@ A governed plugin start carries the executable plugin's install-time ``config``
 on its plugin source. The stock runner writes the same value as
 ``.automation/config.json`` and exports ``AUTOMATION_CONFIG_PATH``; a script
 runner reads the file that variable names. A governed start on a local
-workspace has no stock runner, so the server writes one per-conversation copy
+workspace has no stock runner, so the server writes one copy per conversation
 and registers the path for that conversation's terminal.
 
-The copy lives under the conversation's own workspace and its own id, so two
-conversations never share a file even when they share a working directory. The
-values are data: nothing here logs them, and the raised message names neither
-the config nor the workspace.
+The copy lives in the conversation's local workspace, in a directory named by
+the conversation id. A fork or a child writes its own copy rather than
+inheriting its parent's locator. The values are data: nothing here logs them,
+and the raised message names neither the config nor the workspace.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from typing import Any, Final
 from openhands.sdk.agent import AgentBase
 from openhands.sdk.launch import AgentLaunchError
 from openhands.sdk.plugin import PluginSource
-from openhands.sdk.tool.defaults import canonical_tool_name
 
 
 AUTOMATION_DIRNAME: Final[str] = ".automation"
@@ -59,6 +58,23 @@ def plugin_config_path(workspace: str | Path, conversation_id: str | uuid.UUID) 
     )
 
 
+def _private_directory(parent: Path, name: str) -> Path:
+    """Return ``parent/name`` as an owner-only directory, or refuse.
+
+    Each component is created with mode 0700. A component that is a symlink, or
+    that exists as something other than a directory, is refused: a cloned
+    repository can plant one to redirect the config outside the workspace.
+    This check refuses a pre-planted link. It cannot stop a same-UID racer that
+    swaps the component after the check and before the write.
+    """
+    path = parent / name
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        raise ValueError(f"{name} is not a directory this server owns")
+    path.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
 def write_plugin_config(
     config: dict[str, Any],
     workspace: str | Path,
@@ -72,13 +88,19 @@ def write_plugin_config(
     file. The value is written as given; validating it belongs to the service
     that produced it.
     """
-    path = plugin_config_path(workspace, conversation_id)
+    scope = uuid.UUID(str(conversation_id))
     temporary: str | None = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(path.parent, 0o700)
+        root = Path(workspace).resolve()
+        # A new conversation's workspace may not exist yet; it is the path the
+        # caller resolved, so creating it here grants no access of its own.
+        root.mkdir(parents=True, exist_ok=True)
+        automation_dir = _private_directory(root, AUTOMATION_DIRNAME)
+        conversations_dir = _private_directory(automation_dir, CONFIG_DIRNAME)
+        scope_dir = _private_directory(conversations_dir, str(scope))
+        path = scope_dir / CONFIG_FILENAME
         descriptor, temporary = tempfile.mkstemp(
-            dir=path.parent, prefix=".config-", text=True
+            dir=scope_dir, prefix=".config-", text=True
         )
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             json.dump(config, stream, indent=2, sort_keys=True)
@@ -104,14 +126,15 @@ def with_terminal_env(agent: AgentBase, env: Mapping[str, str]) -> AgentBase:
 
     The terminal tool already accepts session environment variables, so the
     conversation's bash commands inherit the locator without a new channel. An
-    agent with no terminal tool is returned unchanged: nothing could run the
-    script runner there anyway.
+    agent with no terminal tool is returned unchanged.
     """
-    terminal = {"terminal", "TerminalTool"}
+    # The terminal tool ships in ``openhands-tools``, not the SDK built-ins, so
+    # its spec may name it by either spelling and both reach the same tool.
+    terminal_names = {"terminal", "TerminalTool"}
     tools = []
     found = False
     for tool in agent.tools:
-        if canonical_tool_name(tool.name) in terminal or tool.name in terminal:
+        if tool.name in terminal_names:
             found = True
             existing = tool.params.get("env") or {}
             tool = tool.model_copy(

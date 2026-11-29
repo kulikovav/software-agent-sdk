@@ -48,7 +48,10 @@ _FINALIZE_TOKEN = object()
 
 @dataclass(frozen=True)
 class LaunchedAgent:
-    """The agent a conversation starts with; only :func:`finalize` builds one."""
+    """The agent a conversation starts with.
+
+    Only :func:`finalize` and :meth:`with_agent` build one.
+    """
 
     agent: AgentBase
     profile: LaunchedAgentProfile | None
