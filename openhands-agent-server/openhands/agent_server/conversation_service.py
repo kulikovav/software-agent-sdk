@@ -4,7 +4,7 @@ import importlib
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
@@ -139,12 +139,13 @@ from openhands.sdk.llm.call_context import LLMCallContext
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.observability import OPERATION_METADATA_KEY, observe
+from openhands.sdk.plugin import PluginSource
 from openhands.sdk.secret import SecretSource
 from openhands.sdk.tool.client_tool import register_client_tools
 from openhands.sdk.tool.registry import get_tool_module_qualnames, is_tool_available
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import cipher_context, client_context
-from openhands.sdk.workspace import LocalWorkspace, RepoSource
+from openhands.sdk.workspace import BaseWorkspace, LocalWorkspace, RepoSource
 from openhands.sdk.workspace.repo import clone_repos
 
 
@@ -407,6 +408,28 @@ def _clone_conversation_repositories(
             "Could not clone the conversation's repositories: "
             + ", ".join(result.failed_repos)
         )
+
+
+async def _with_plugin_config(
+    agent: AgentBase,
+    workspace: BaseWorkspace,
+    conversation_id: UUID,
+    plugins: Sequence[PluginSource] | None,
+) -> AgentBase:
+    """Return ``agent`` with this conversation's own plugin config locator.
+
+    The copy is named by ``conversation_id``, so a fork or a child writes its
+    own and the parent's locator keeps pointing at the parent's copy. A remote
+    workspace gets none: the filesystem is not this server's to write, so the
+    deployment that owns it delivers the file.
+    """
+    config = plugin_config(plugins)
+    if config is None or not isinstance(workspace, LocalWorkspace):
+        return agent
+    path = await asyncio.to_thread(
+        write_plugin_config, config, workspace.working_dir, conversation_id
+    )
+    return with_terminal_env(agent, {CONFIG_PATH_ENV: str(path)})
 
 
 def _compose_conversation_info(
@@ -1969,18 +1992,11 @@ class ConversationService:
                 settings.misc_settings,
             )
 
-        # LocalWorkspace only: write the config and point the terminal at it.
-        config = plugin_config(request.plugins)
-        if config is not None and isinstance(workspace, LocalWorkspace):
-            config_path = await asyncio.to_thread(
-                write_plugin_config,
-                config,
-                workspace.working_dir,
-                conversation_id,
+        launched = launched.with_agent(
+            await _with_plugin_config(
+                launched.agent, workspace, conversation_id, request.plugins
             )
-            launched = launched.with_agent(
-                with_terminal_env(launched.agent, {CONFIG_PATH_ENV: str(config_path)})
-            )
+        )
 
         # The server may resolve built-in tools that the creating client does not
         # import, as happens when a lightweight orchestrator starts a runtime
@@ -2116,9 +2132,7 @@ class ConversationService:
             # A start's bundle is delivered once, into the same workspace,
             # before the record exists. The entrypoint is dispatched as one
             # bash event, so its output outlives the start response and lands
-            # where the run log reads it. A plugin's ``config`` rides the start
-            # for the stock runner; no governed plugin reads it yet, so there
-            # is nothing to write here.
+            # where the run log reads it.
             workspace_dir = stored.workspace.working_dir
             bundle = reuse_request.bundle if reuse_request is not None else None
             bash_service = self.bash_event_service
@@ -2516,12 +2530,22 @@ class ConversationService:
             if self._has_conversation(fork_conv_id):
                 raise ValueError(f"Conversation with id {fork_id} already exists")
 
-            # fork() deep-copies events and state into ``fork_dir``.
+            # fork() deep-copies events and state into ``fork_dir``. Its default
+            # agent is a deep copy of the source's, so it would still name the
+            # source's config copy. Give it one named by the fork's own id and
+            # fork with that, so the fork's base_state.json carries it.
+            fork_agent = await _with_plugin_config(
+                cast(AgentBase, source_conversation.agent),
+                source_conversation.workspace,
+                fork_conv_id,
+                source_service.stored.plugins,
+            )
             fork_conv = await source_service.run_state_op(
                 partial(
                     contextvars.copy_context().run,
                     source_conversation.fork,
                     conversation_id=fork_conv_id,
+                    agent=fork_agent,
                     tags=tags,
                     reset_metrics=reset_metrics,
                     from_event_id=from_event_id,
@@ -2543,8 +2567,7 @@ class ConversationService:
             # Note: the agent is NOT stored in meta.json (StoredConversation) — the
             # fork's agent is already persisted to the fork's base_state.json by
             # ``source_conversation.fork`` above. It is passed to
-            # ``_start_event_service`` via ``agent=`` for the new-conversation
-            # path.
+            # ``_start_event_service`` via ``persisted_agent=``.
             fork_overrides: dict[str, Any] = {
                 "id": fork_conv_id,
                 "workspace": fork_workspace,
@@ -2649,6 +2672,13 @@ class ConversationService:
                 await self._run_worktree_git(_create_conversation_worktree, worktree)
                 if worktree is not None
                 else parent_stored.workspace
+            )
+            # The child's own copy, named by its id: it may run in a worktree
+            # while the parent's locator points into the parent's directory.
+            launched = launched.with_agent(
+                await _with_plugin_config(
+                    launched.agent, workspace, child_id, parent_stored.plugins
+                )
             )
             now = utc_now()
             child_stored = parent_stored.model_copy(
