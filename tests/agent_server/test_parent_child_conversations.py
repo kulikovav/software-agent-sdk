@@ -1,5 +1,6 @@
 """Tests for parent/child conversation relationships."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,7 @@ from openhands.agent_server.persistence import (
     ProjectItem,
     ServerStores,
 )
+from openhands.agent_server.plugin_config import CONFIG_PATH_ENV, plugin_config_path
 from openhands.agent_server.project_service import ProjectService
 from openhands.sdk import LLM, Agent, Message, TextContent
 from openhands.sdk.agent.base import (
@@ -50,6 +52,7 @@ from openhands.sdk.errors import Conflict
 from openhands.sdk.event import MessageEvent
 from openhands.sdk.git.exceptions import GitCommandError
 from openhands.sdk.git.utils import run_git_command
+from openhands.sdk.plugin import PluginSource
 from openhands.sdk.tool.spec import Tool
 from openhands.sdk.workspace import LocalWorkspace
 
@@ -340,6 +343,7 @@ async def _launch_child(
     parent_tags: dict[str, str] | None = None,
     project: ProjectItem | None = None,
     grandchild: bool = False,
+    parent_request: StartConversationRequest | None = None,
 ) -> _ChildLaunch:
     """Start a parent in *workspace_dir*, then launch a child from it.
 
@@ -349,7 +353,7 @@ async def _launch_child(
     """
     services: dict[UUID, Any] = {}
     worktree_root = tmp_path / "conversation-worktrees"
-    parent_request = _start_request(workspace_dir).model_copy(
+    parent_request = (parent_request or _start_request(workspace_dir)).model_copy(
         # Project keys on a conversation outside a project are ordinary tags.
         update={
             "tags": parent_tags
@@ -439,6 +443,57 @@ async def test_start_child_conversation_delivers_task_as_first_message(
     child_service.run.assert_awaited_once()
     assert child_service.run.await_args is not None
     assert isinstance(child_service.run.await_args.kwargs["run_slot"], RunSlot)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolation", ["shared", "worktree"])
+async def test_a_child_writes_its_own_plugin_config(tmp_path, isolation):
+    """The child's copy is named by its id and lands in its own workspace.
+
+    Its locator and its file are independent of the parent's, including when a
+    worktree gives the child a different working directory.
+    """
+    workspace_dir = tmp_path / "repo"
+    if isolation == "worktree":
+        _init_git_repo(workspace_dir)
+    else:
+        workspace_dir.mkdir()
+    parent_id = uuid4()
+    parent_request = _start_request(
+        workspace_dir, conversation_id=parent_id
+    ).model_copy(
+        update={
+            "agent": Agent(
+                llm=LLM(model="gpt-4o", usage_id="test-llm"),
+                tools=[Tool(name="terminal")],
+            ),
+            "plugins": [
+                PluginSource(source="github:acme/automation", config={"mode": "fast"})
+            ],
+        }
+    )
+
+    launch = await _launch_child(
+        tmp_path,
+        workspace_dir,
+        StartChildConversationRequest(task="Write the docs", isolation=isolation),
+        parent_request=parent_request,
+    )
+
+    assert launch.result is not None
+    assert launch.result.workspace is not None
+    parent_path = plugin_config_path(workspace_dir, parent_id)
+    child_path = plugin_config_path(
+        Path(launch.result.workspace), launch.result.conversation_id
+    )
+    assert child_path != parent_path
+    assert json.loads(child_path.read_text()) == {"mode": "fast"}
+    assert json.loads(parent_path.read_text()) == {"mode": "fast"}
+
+    [child_terminal] = _child_agent(launch).tools
+    assert child_terminal.params["env"] == {CONFIG_PATH_ENV: str(child_path)}
+    [parent_terminal] = launch.services[parent_id].get_conversation().agent.tools
+    assert parent_terminal.params["env"] == {CONFIG_PATH_ENV: str(parent_path)}
 
 
 def _child_agent(launch: _ChildLaunch) -> Any:

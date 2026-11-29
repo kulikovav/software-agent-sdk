@@ -1068,6 +1068,50 @@ async def test_a_start_without_a_plugin_config_writes_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_fork_writes_its_own_plugin_config_copy(tmp_path):
+    """The fork names its own copy; the source's locator keeps its own file."""
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    source_id = uuid4()
+    request = StartConversationRequest(
+        agent=Agent(
+            llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[Tool(name="terminal")]
+        ),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        conversation_id=source_id,
+        plugins=[
+            PluginSource(source="github:acme/automation", config={"mode": "fast"})
+        ],
+    )
+
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        info, _ = await service.start_conversation(request)
+        source_path = plugin_config_path(workspace_dir, info.id)
+        source_before = source_path.read_bytes()
+
+        fork_info = await service.fork_conversation(info.id)
+
+        assert fork_info is not None
+        fork_path = plugin_config_path(workspace_dir, fork_info.id)
+        assert fork_path != source_path
+        assert json.loads(fork_path.read_text()) == {"mode": "fast"}
+        assert source_path.read_bytes() == source_before
+
+        fork_service = await service.get_event_service(fork_info.id)
+        assert fork_service is not None
+        [fork_terminal] = fork_service.get_conversation().agent.tools
+        assert fork_terminal.params["env"] == {CONFIG_PATH_ENV: str(fork_path)}
+
+        source_service = await service.get_event_service(info.id)
+        assert source_service is not None
+        [source_terminal] = source_service.get_conversation().agent.tools
+        assert source_terminal.params["env"] == {CONFIG_PATH_ENV: str(source_path)}
+
+
+@pytest.mark.asyncio
 async def test_start_conversation_decrypts_encrypted_agent_settings_mcp_env(
     conversation_service, tmp_path
 ):
