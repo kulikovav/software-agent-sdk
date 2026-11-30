@@ -86,6 +86,14 @@ export interface ConversationInfo {
    * for conversations started directly with `agent` or `agent_settings`.
    */
   launched_agent_profile?: LaunchedAgentProfile | null;
+  /**
+   * Id of the bash command this conversation's start dispatched for its
+   * automation bundle entrypoint. Present on the start response when the
+   * start carried a bundle; a later read returns `null`, because the field
+   * names the start's dispatch, not persisted state. A caller reads the
+   * entrypoint's final output and exit code scoped to that command.
+   */
+  automation_entrypoint_command_id?: string | null;
   /** @deprecated Use launched_agent_profile, the canonical server field. */
   launched_profile?: LaunchedProfile | null;
   /**
@@ -150,6 +158,19 @@ export interface AutomationBundle {
   config: Record<string, unknown>;
   /** Base64 of a gzipped tar holding the bundle. */
   tarball_b64: string;
+  /**
+   * Non-secret env set for the entrypoint's bash process. Run context the
+   * starting service owns; values reach the process environment only and are
+   * never logged or persisted. Servers without the
+   * `automation_bundle_env_v1` capability reject or ignore it.
+   */
+  env?: Record<string, string>;
+  /**
+   * Env var name mapped to a key of the start's `secrets`. No value rides
+   * this field: the server running the conversation resolves each in
+   * process, and a key the start did not carry refuses the start.
+   */
+  secret_env?: Record<string, string>;
 }
 
 export interface CreateConversationRequest {

@@ -37,11 +37,11 @@ from openhands.agent_server.conversation_service import (
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.exceptions import ServiceInactive, UnavailableAgentTool
 from openhands.agent_server.models import (
+    BashCommand,
     BashOutput,
     ConversationInfo,
     ConversationPage,
     ConversationSortOrder,
-    ExecuteBashRequest,
     StartConversationRequest,
     StoredConversation,
     UpdateConversationRequest,
@@ -706,24 +706,13 @@ def _bundle_tarball(files: dict[str, bytes]) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-class _RecordingBashEvents:
-    """Stands in for the bash event service a real server dispatches to."""
-
-    def __init__(self) -> None:
-        self.requests: list[ExecuteBashRequest] = []
-        self.tasks: list[asyncio.Task] = []
-        self.command = MagicMock()
-        self.stopped: list[object] = []
-
-    async def start_bash_command(self, request: ExecuteBashRequest):
-        self.requests.append(request)
-        task = asyncio.create_task(asyncio.sleep(0))
-        self.tasks.append(task)
-        return self.command, task
-
-    async def stop_bash_command(self, command_id):
-        self.stopped.append(command_id)
-        return True
+def _conversation_bash_service(
+    tmp_path: Path, conversation_id: UUID
+) -> BashEventService:
+    """A reader on the bash events a started conversation's entrypoint wrote."""
+    return BashEventService(
+        bash_events_dir=tmp_path / "conversations" / conversation_id.hex / "bash_events"
+    )
 
 
 @pytest.mark.asyncio
@@ -732,8 +721,6 @@ async def test_start_conversation_extracts_its_bundle_and_starts_the_entrypoint(
 ):
     """A bundle lands in the workspace and runs as one bash command there."""
     workspace_dir = tmp_path / "workspace"
-    bash_events = _RecordingBashEvents()
-    conversation_service.bash_event_service = bash_events
     request = StartConversationRequest(
         agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
@@ -745,62 +732,73 @@ async def test_start_conversation_extracts_its_bundle_and_starts_the_entrypoint(
             tarball_b64=_bundle_tarball(
                 {
                     "main.py": b"print('hello')\n",
-                    "setup.sh": b"pip install .\n",
+                    "setup.sh": b"printf 'prepared\\n'\n",
                 }
             ),
         ),
     )
 
-    _, created = await conversation_service.start_conversation(request)
+    info, created = await conversation_service.start_conversation(request)
 
     assert created
     assert (workspace_dir / "main.py").read_text() == "print('hello')\n"
-    assert (workspace_dir / "setup.sh").read_text() == "pip install .\n"
+    assert (workspace_dir / "setup.sh").read_text() == "printf 'prepared\\n'\n"
     assert json.loads((workspace_dir / "config.json").read_text()) == {
         "trigger_label": "bug"
     }
-    [command] = bash_events.requests
+    reader = _conversation_bash_service(tmp_path, info.id)
+    page = await reader.search_bash_events(kind__eq="BashCommand")
+    [command] = [item for item in page.items if isinstance(item, BashCommand)]
     assert command.command == "bash setup.sh && python3 main.py"
     assert command.cwd == str(workspace_dir)
+    assert info.automation_entrypoint_command_id == command.id
 
 
 @pytest.mark.asyncio
 async def test_a_bundle_entrypoint_writes_to_the_bash_events_run_logs_read(
     conversation_service, tmp_path
 ):
-    """The entrypoint's output is ordinary BashOutput, not a second log path."""
+    """The entrypoint's output is ordinary BashOutput, not a second log path.
+
+    The events land in this conversation's own scope, where the proxy and
+    the run log read them, and the final output carries the exit code the
+    reconciler gates on.
+    """
     workspace_dir = tmp_path / "workspace"
-    async with BashEventService(bash_events_dir=tmp_path / "bash-events") as bash:
-        conversation_service.bash_event_service = bash
-        request = StartConversationRequest(
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
-            workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-            confirmation_policy=NeverConfirm(),
-            bundle=AutomationBundle(
-                entrypoint="python3 main.py",
-                config={},
-                tarball_b64=_bundle_tarball(
-                    {"main.py": b"print('bre110-entrypoint-output')\n"}
-                ),
+    request = StartConversationRequest(
+        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        bundle=AutomationBundle(
+            entrypoint="python3 main.py",
+            config={},
+            tarball_b64=_bundle_tarball(
+                {"main.py": b"print('bre110-entrypoint-output')\n"}
             ),
-        )
+        ),
+    )
 
-        _, created = await conversation_service.start_conversation(request)
-        assert created
+    info, created = await conversation_service.start_conversation(request)
+    assert created
+    reader = _conversation_bash_service(tmp_path, info.id)
 
-        outputs = []
-        for _ in range(100):
-            page = await bash.search_bash_events(kind__eq="BashOutput")
-            outputs = [item for item in page.items if isinstance(item, BashOutput)]
-            if any(
-                "bre110-entrypoint-output" in (output.stdout or "")
-                for output in outputs
-            ):
-                break
-            await asyncio.sleep(0.05)
+    outputs = []
+    for _ in range(100):
+        page = await reader.search_bash_events(kind__eq="BashOutput")
+        outputs = [item for item in page.items if isinstance(item, BashOutput)]
+        final = [output for output in outputs if output.exit_code is not None]
+        if final:
+            break
+        await asyncio.sleep(0.05)
 
     assert any(
         "bre110-entrypoint-output" in (output.stdout or "") for output in outputs
+    )
+    assert any(
+        output.exit_code == 0 for output in outputs if output.exit_code is not None
+    )
+    assert all(
+        output.command_id == info.automation_entrypoint_command_id for output in outputs
     )
 
 
@@ -810,7 +808,6 @@ async def test_a_start_with_an_unsafe_bundle_is_refused_before_the_record(
 ):
     """An escaping archive never creates a conversation or a file."""
     workspace_dir = tmp_path / "workspace"
-    conversation_service.bash_event_service = _RecordingBashEvents()
     request = StartConversationRequest(
         agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
@@ -835,13 +832,12 @@ async def test_a_repeated_start_does_not_run_the_bundle_again(
 ):
     """A repeat start reuses the conversation; its entrypoint runs once."""
     workspace_dir = tmp_path / "workspace"
-    bash_events = _RecordingBashEvents()
-    conversation_service.bash_event_service = bash_events
+    conversation_id = uuid4()
     request = StartConversationRequest(
         agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
         confirmation_policy=NeverConfirm(),
-        conversation_id=uuid4(),
+        conversation_id=conversation_id,
         bundle=AutomationBundle(
             entrypoint="python3 main.py",
             config={},
@@ -854,17 +850,42 @@ async def test_a_repeated_start_does_not_run_the_bundle_again(
     _, created = await conversation_service.start_conversation(request)
 
     assert not created
-    assert len(bash_events.requests) == 1
+    reader = _conversation_bash_service(tmp_path, conversation_id)
+    page = await reader.search_bash_events(kind__eq="BashCommand")
+    commands = [item for item in page.items if isinstance(item, BashCommand)]
+    assert len(commands) == 1
 
 
 @pytest.mark.asyncio
-async def test_a_failed_record_start_stops_the_bundle_entrypoint(
+async def test_a_start_with_a_missing_secret_env_refuses_before_the_record(
+    conversation_service, tmp_path
+):
+    """A bundle secret the start does not carry never creates a conversation."""
+    workspace_dir = tmp_path / "workspace"
+    request = StartConversationRequest(
+        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        bundle=AutomationBundle(
+            entrypoint="python3 main.py",
+            config={},
+            tarball_b64=_bundle_tarball({"main.py": b"print('hello')\n"}),
+            secret_env={"GITHUB_TOKEN": "GITHUB_TOKEN"},
+        ),
+    )
+
+    with pytest.raises(AgentLaunchError, match="unavailable"):
+        await conversation_service.start_conversation(request)
+
+    assert await conversation_service.count_conversations() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_start_that_fails_before_dispatch_runs_no_entrypoint(
     conversation_service, tmp_path, monkeypatch
 ):
-    """A start that fails after dispatching its entrypoint stops it again."""
+    """A record failure before the dispatch leaves no entrypoint behind."""
     workspace_dir = tmp_path / "workspace"
-    bash_events = _RecordingBashEvents()
-    conversation_service.bash_event_service = bash_events
     request = StartConversationRequest(
         agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
@@ -884,7 +905,8 @@ async def test_a_failed_record_start_stops_the_bundle_entrypoint(
     with pytest.raises(RuntimeError, match="record store unavailable"):
         await conversation_service.start_conversation(request)
 
-    assert bash_events.stopped == [bash_events.command.id]
+    assert await conversation_service.count_conversations() == 0
+    assert not (tmp_path / "conversations").exists()
 
 
 @pytest.mark.asyncio

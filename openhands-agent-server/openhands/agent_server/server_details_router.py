@@ -199,6 +199,10 @@ def build_server_info(
     # promise that, so a local server does not advertise the delivery.
     if conversation_runtime in _SANDBOXED_CONVERSATION_RUNTIMES:
         info.capabilities.append("automation_bundle_v1")
+        # The same delivery with the env contract: the bundle names env and
+        # secret-backed env for its entrypoint, the running server supplies
+        # the values. A target without it still takes bundles, env-free.
+        info.capabilities.append("automation_bundle_env_v1")
     if app_backend_ingress_url:
         info.capabilities.append("canvas_app_backend_bridge_v1")
     return info

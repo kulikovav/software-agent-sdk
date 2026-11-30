@@ -13,15 +13,17 @@ import tarfile
 import traceback
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from openhands.agent_server import automation_bundle
 from openhands.agent_server.automation_bundle import (
     AutomationBundleError,
     automation_bundle_command,
+    automation_bundle_env,
     prepare_automation_bundle,
 )
 from openhands.sdk.conversation.request import AutomationBundle
+from openhands.sdk.secret import StaticSecret
 
 
 Member = tuple[tarfile.TarInfo, bytes]
@@ -205,4 +207,76 @@ def test_a_blank_setup_script_path_is_invalid_input():
     with pytest.raises(AutomationBundleError, match="must not be blank"):
         automation_bundle_command(
             _bundle().model_copy(update={"setup_script_path": "   "})
+        )
+
+
+def test_bundle_env_and_secret_env_reach_the_entrypoint_environment():
+    bundle = _bundle().model_copy(
+        update={
+            "env": {"AUTOMATION_EVENT_PAYLOAD": '{"trigger": "cron"}'},
+            "secret_env": {"GITHUB_TOKEN": "GITHUB_TOKEN"},
+        }
+    )
+
+    env = automation_bundle_env(
+        bundle,
+        {"GITHUB_TOKEN": StaticSecret(value=SecretStr("ghs_demo"))},
+        session_api_key="server-key",
+        workspace="/extracted/root",
+    )
+
+    assert env["AUTOMATION_EVENT_PAYLOAD"] == '{"trigger": "cron"}'
+    assert env["GITHUB_TOKEN"] == "ghs_demo"
+    # Server-owned values the bundle did not name still arrive.
+    assert env["SESSION_API_KEY"] == "server-key"
+    assert env["AGENT_SERVER_URL"] == "http://127.0.0.1:8000"
+    assert env["WORKSPACE_BASE"] == "/extracted/root"
+
+
+def test_a_bundle_cannot_override_the_server_owned_env():
+    bundle = _bundle().model_copy(
+        update={"env": {"SESSION_API_KEY": "forged", "WORKSPACE_BASE": "/elsewhere"}}
+    )
+
+    env = automation_bundle_env(
+        bundle, {}, session_api_key="server-key", workspace="/extracted/root"
+    )
+
+    assert env["SESSION_API_KEY"] == "server-key"
+    assert env["WORKSPACE_BASE"] == "/extracted/root"
+
+
+def test_a_secret_env_key_the_start_does_not_carry_refuses_the_start():
+    bundle = _bundle().model_copy(update={"secret_env": {"GITHUB_TOKEN": "TOKEN"}})
+
+    with pytest.raises(AutomationBundleError, match="unavailable"):
+        automation_bundle_env(
+            bundle, {}, session_api_key="server-key", workspace="/root"
+        )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"9BAD": "v"},
+        {"WITH SPACE": "v"},
+        {"": "v"},
+    ],
+    ids=["leading-digit", "space", "empty"],
+)
+def test_env_names_bash_cannot_export_are_invalid_input(env):
+    with pytest.raises(ValidationError, match="env keys"):
+        AutomationBundle(
+            entrypoint="python3 main.py", config={}, tarball_b64="aGk=", env=env
+        )
+
+
+def test_env_and_secret_env_cannot_share_a_name():
+    with pytest.raises(ValidationError, match="share a key"):
+        AutomationBundle(
+            entrypoint="python3 main.py",
+            config={},
+            tarball_b64="aGk=",
+            env={"A": "1"},
+            secret_env={"A": "SECRET"},
         )

@@ -1307,7 +1307,7 @@ async def test_a_governed_start_forwards_its_bundle_and_runs_nothing_on_the_host
     await routers.start_docker_conversation(body, registry)
 
     forwarded = seen["json"]
-    assert forwarded["bundle"] == bundle
+    assert forwarded["bundle"] == {**bundle, "env": {}, "secret_env": {}}
     assert forwarded["plugins"][0]["config"] == {"trigger_label": "bug"}
     # Nothing ran and nothing was unpacked on the governed host.
     assert not sentinel.exists()
