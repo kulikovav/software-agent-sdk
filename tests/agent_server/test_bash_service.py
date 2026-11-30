@@ -20,7 +20,12 @@ from openhands.agent_server import bash_router as bash_router_module
 from openhands.agent_server.api import add_domain_error_handler
 from openhands.agent_server.bash_service import BashEventService
 from openhands.agent_server.config import Config
-from openhands.agent_server.models import BashCommand, BashEventSortOrder, BashOutput
+from openhands.agent_server.models import (
+    BashCommand,
+    BashEventSortOrder,
+    BashOutput,
+    ExecuteBashRequest,
+)
 from openhands.agent_server.server_details_router import (
     mark_initialization_complete,
     server_details_router,
@@ -92,6 +97,35 @@ async def test_bash_timeout_runs_sigterm_trap(
     await asyncio.sleep(0.2)  # let the trap's filesystem write land
     assert marker.exists(), "SIGTERM trap did not run; cleanup skipped."
     assert "Command timed out" in caplog.text
+    assert secret not in caplog.text
+
+
+@pytest.mark.timeout(30)
+async def test_dispatch_env_reaches_the_command_process_only(
+    bash_service: BashEventService,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    """A dispatch env var reaches the process but no event file or log."""
+    secret = "ghs_" + "b" * 30
+    caplog.set_level(logging.DEBUG)
+    command, task = await bash_service.start_bash_command(
+        ExecuteBashRequest(
+            # The secret never appears in the command string: only its length
+            # is compared, so the persisted command record stays clean.
+            command='test "${#DISPATCH_SECRET}" -eq 34 && echo dispatch-env-seen',
+            cwd=None,
+            timeout=10,
+        ),
+        {"DISPATCH_SECRET": secret},
+    )
+    await task
+
+    events = tmp_path / "bash_events"
+    stored = "".join(path.read_text() for path in sorted(events.glob("*")))
+    assert "dispatch-env-seen" in stored
+    # The env mapping itself never rides any event file or log line.
+    assert secret not in stored
     assert secret not in caplog.text
 
 

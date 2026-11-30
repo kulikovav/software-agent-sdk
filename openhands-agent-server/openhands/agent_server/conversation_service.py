@@ -21,8 +21,10 @@ from pydantic import BaseModel
 from openhands.agent_server.automation_bundle import (
     ENTRYPOINT_TIMEOUT_SECONDS,
     automation_bundle_command,
+    automation_bundle_env,
     prepare_automation_bundle,
 )
+from openhands.agent_server.bash_service import BashEventService
 from openhands.agent_server.config import ACPSkillSourcing, Config, WebhookSpec
 from openhands.agent_server.conversation_lease import (
     DEFAULT_LEASE_TTL_SECONDS,
@@ -151,7 +153,6 @@ from openhands.sdk.workspace.repo import clone_repos
 
 
 if TYPE_CHECKING:
-    from openhands.agent_server.bash_service import BashEventService
     from openhands.sdk.subagent.schema import AgentDefinition
 
 
@@ -691,9 +692,6 @@ class ConversationService:
     conversations_dir: Path = field()
     webhook_specs: list[WebhookSpec] = field(default_factory=list)
     session_api_key: str | None = field(default=None)
-    # Runs an automation bundle's setup and entrypoint, so their output lands
-    # on the same bash events the run log reads. None cannot run a bundle.
-    bash_event_service: "BashEventService | None" = field(default=None)
     cipher: Cipher | None = None
     runtime_cipher_resolver: Callable[[UUID], Cipher] | None = None
     mcp_tool_provider: MCPToolProvider | None = None
@@ -2132,46 +2130,67 @@ class ConversationService:
                 )
             # A start's bundle is delivered once, into the same workspace,
             # before the record exists. The entrypoint is dispatched as one
-            # bash event, so its output outlives the start response and lands
-            # where the run log reads it.
+            # bash event on the conversation's own bash service, so its
+            # output and exit code stay readable through this conversation's
+            # bash routes, where the run log and the reconciler read them.
             workspace_dir = stored.workspace.working_dir
             bundle = reuse_request.bundle if reuse_request is not None else None
-            bash_service = self.bash_event_service
             entrypoint_id: UUID | None = None
+            entrypoint_env: dict[str, str] | None = None
             if bundle is not None:
-                if bash_service is None:
-                    raise AgentLaunchError(
-                        "This server cannot run an automation bundle: it has no"
-                        " bash event service"
-                    )
                 await asyncio.to_thread(
                     prepare_automation_bundle, bundle, workspace_dir
                 )
-                entrypoint, _task = await bash_service.start_bash_command(
-                    ExecuteBashRequest(
-                        command=automation_bundle_command(bundle),
-                        cwd=workspace_dir,
-                        timeout=ENTRYPOINT_TIMEOUT_SECONDS,
-                    )
+                # Env assembly can refuse the start (a secret the bundle
+                # names that this start did not carry); that happens before
+                # the record exists, exactly like the extraction above.
+                entrypoint_env = automation_bundle_env(
+                    bundle,
+                    stored.secrets,
+                    session_api_key=self.session_api_key,
+                    workspace=workspace_dir,
                 )
-                entrypoint_id = entrypoint.id
             # New conversation: the agent is written to base_state.json (its
             # single source of truth), not to meta.json. Pass it explicitly.
-            try:
-                event_service = await self._start_event_service(
-                    stored,
-                    is_new_conversation=True,
-                    launched=launched,
-                    max_budget_per_run=max_budget_per_run,
-                    gateway_run=gateway_run,
+            event_service = await self._start_event_service(
+                stored,
+                is_new_conversation=True,
+                launched=launched,
+                max_budget_per_run=max_budget_per_run,
+                gateway_run=gateway_run,
+            )
+        # The conversation record exists, so a dispatch failure after this
+        # point surfaces as a 5xx from a conversation that did start. The
+        # dispatcher reads that as an unconfirmed start and fails the run;
+        # the half-started conversation is left to the normal idle reaping.
+        _entrypoint_service: BashEventService | None = None
+        if bundle is not None:
+            if event_service.bash_event_service is None:
+                # The conversation's own scope, the same service the
+                # conversation-scoped bash routes build lazily: events under
+                # the conversation directory, the workspace as the cwd, the
+                # conversation's cipher.
+                _entrypoint_service = BashEventService(
+                    bash_events_dir=event_service.conversation_dir / "bash_events",
+                    default_cwd=workspace_dir,
+                    cipher=event_service.cipher,
                 )
-            except BaseException:
-                # No record exists for this conversation, so nothing else can
-                # stop the entrypoint this start already dispatched. It would
-                # otherwise run until its own timeout.
-                if entrypoint_id is not None and bash_service is not None:
-                    await bash_service.stop_bash_command(entrypoint_id)
-                raise
+            else:
+                _entrypoint_service = event_service.bash_event_service
+            entrypoint, _task = await _entrypoint_service.start_bash_command(
+                ExecuteBashRequest(
+                    command=automation_bundle_command(bundle),
+                    cwd=workspace_dir,
+                    timeout=ENTRYPOINT_TIMEOUT_SECONDS,
+                ),
+                entrypoint_env,
+            )
+            entrypoint_id = entrypoint.id
+            if event_service.bash_event_service is None:
+                # Hand the service to the routes, so a reader scrolling the
+                # conversation's bash events and the dispatch share one
+                # directory and one pub/sub.
+                event_service.bash_event_service = _entrypoint_service
         try:
             if initial_message is not None:
                 await event_service.send_message(
@@ -2181,6 +2200,10 @@ class ConversationService:
 
             state = await event_service.get_state()
             conversation_info = _compose_conversation_info(event_service.stored, state)
+            if entrypoint_id is not None:
+                conversation_info = conversation_info.model_copy(
+                    update={"automation_entrypoint_command_id": entrypoint_id}
+                )
 
             # Notify conversation webhooks about the started conversation
             await self._notify_conversation_webhooks(
@@ -2980,7 +3003,6 @@ class ConversationService:
         cls,
         config: Config,
         stores: ServerStores,
-        bash_event_service: "BashEventService | None" = None,
     ) -> "ConversationService":
         return ConversationService(
             conversations_dir=config.conversations_path,
@@ -2988,7 +3010,6 @@ class ConversationService:
             session_api_key=(
                 config.session_api_keys[0] if config.session_api_keys else None
             ),
-            bash_event_service=bash_event_service,
             cipher=config.cipher,
             mcp_tool_provider=create_settings_backed_mcp_tool_provider(
                 config, stores.settings

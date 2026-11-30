@@ -354,9 +354,7 @@ class InitService:
             bash_svc = BashEventService(
                 bash_events_dir=new_config.bash_events_dir, cipher=new_config.cipher
             )
-            service = ConversationService.get_instance(
-                new_config, stores, bash_event_service=bash_svc
-            )
+            service = ConversationService.get_instance(new_config, stores)
             conversation_registry = create_conversation_registry(new_config, stores)
             conversation_registry.configure_service(service)
             await started.enter_async_context(bash_svc)

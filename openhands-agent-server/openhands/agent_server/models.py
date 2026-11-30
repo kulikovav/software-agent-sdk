@@ -372,6 +372,18 @@ class _ConversationInfoBase(BaseModel):
             "which agent profile is current without fragile settings-comparison."
         ),
     )
+    automation_entrypoint_command_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Id of the bash command running this conversation's automation "
+            "bundle entrypoint. Set on the start response when the start "
+            "carried a bundle; later reads return ``None``, because the "
+            "field names the start's dispatch, not persisted conversation "
+            "state. The entrypoint's terminal output and exit code are "
+            "readable from this conversation's bash events, scoped to this "
+            "command id."
+        ),
+    )
 
 
 class ConversationInfo(_ConversationInfoBase):
