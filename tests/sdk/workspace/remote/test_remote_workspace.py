@@ -916,6 +916,59 @@ def test_get_secret_value_returns_none_on_404():
     assert result is None
 
 
+def test_get_secret_value_falls_back_to_other_case_spelling():
+    """Test _get_secret_value retries the stored spelling on a 404."""
+    workspace = RemoteWorkspace(
+        host="http://localhost:8000", working_dir="/tmp", api_key="test-key"
+    )
+
+    mock_client = MagicMock()
+    not_found_response = Mock()
+    not_found_response.status_code = 404
+    found_response = Mock()
+    found_response.text = "secret-token-value"
+    found_response.raise_for_status = Mock()
+    mock_client.get.side_effect = [
+        httpx.HTTPStatusError("Not Found", request=Mock(), response=not_found_response),
+        found_response,
+    ]
+    workspace._client = mock_client
+
+    result = workspace._get_secret_value("gitlab_token")
+
+    assert result == "secret-token-value"
+    requested = [call.args[0] for call in mock_client.get.call_args_list]
+    assert requested == [
+        "/api/settings/secrets/gitlab_token",
+        "/api/settings/secrets/GITLAB_TOKEN",
+    ]
+    mock_client.get.assert_any_call(
+        "/api/settings/secrets/GITLAB_TOKEN",
+        headers={"X-Session-API-Key": "test-key"},
+    )
+
+
+def test_get_secret_value_fails_fast_on_non_404_error():
+    """Test _get_secret_value stops the fallback after a non-404 failure."""
+    workspace = RemoteWorkspace(
+        host="http://localhost:8000", working_dir="/tmp", api_key="test-key"
+    )
+
+    mock_client = MagicMock()
+    forbidden_response = Mock()
+    forbidden_response.status_code = 403
+    mock_client.get.side_effect = httpx.HTTPStatusError(
+        "Forbidden", request=Mock(), response=forbidden_response
+    )
+    workspace._client = mock_client
+
+    result = workspace._get_secret_value("gitlab_token")
+
+    assert result is None
+    requested = [call.args[0] for call in mock_client.get.call_args_list]
+    assert requested == ["/api/settings/secrets/gitlab_token"]
+
+
 def test_get_secret_value_returns_none_when_host_undefined():
     """Test _get_secret_value returns None when host is undefined."""
     workspace = RemoteWorkspace(host="undefined", working_dir="/tmp")
