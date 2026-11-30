@@ -59,7 +59,9 @@ class LaunchedAgent:
 
     def __post_init__(self) -> None:
         if self._token is not _FINALIZE_TOKEN:
-            raise TypeError("LaunchedAgent is built only by finalize()")
+            raise TypeError(
+                "LaunchedAgent is built only by finalize() and with_agent()"
+            )
 
     def with_agent(self, agent: AgentBase) -> LaunchedAgent:
         """Return this launch with another agent, keeping its profile.

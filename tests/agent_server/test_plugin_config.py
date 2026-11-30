@@ -124,7 +124,6 @@ def test_the_terminal_tool_carries_the_locator_and_other_tools_do_not():
     [file_editor, terminal] = updated.tools
     assert file_editor.params == {}
     assert terminal.params["env"] == {CONFIG_PATH_ENV: "/workspace/.automation/c"}
-    # The input agent is untouched.
     assert agent.tools[1].params == {}
 
 
