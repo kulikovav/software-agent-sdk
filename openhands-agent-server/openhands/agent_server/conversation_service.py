@@ -81,6 +81,7 @@ from openhands.agent_server.persistence import (
 from openhands.agent_server.plugin_config import (
     CONFIG_PATH_ENV,
     plugin_config,
+    remove_plugin_config,
     with_terminal_env,
     write_plugin_config,
 )
@@ -2534,61 +2535,74 @@ class ConversationService:
             # agent is a deep copy of the source's, so it would still name the
             # source's config copy. Give it one named by the fork's own id and
             # fork with that, so the fork's base_state.json carries it.
-            fork_agent = await _with_plugin_config(
-                cast(AgentBase, source_conversation.agent),
-                source_conversation.workspace,
-                fork_conv_id,
-                source_service.stored.plugins,
-            )
-            fork_conv = await source_service.run_state_op(
-                partial(
-                    contextvars.copy_context().run,
-                    source_conversation.fork,
-                    conversation_id=fork_conv_id,
-                    agent=fork_agent,
-                    tags=tags,
-                    reset_metrics=reset_metrics,
-                    from_event_id=from_event_id,
-                )
-            )
-            # Extract the persisted data, then discard the temporary conversation.
-            fork_agent = cast(AgentBase, fork_conv.agent)
-            fork_workspace = fork_conv.workspace
-            fork_conv.delete_on_close = False
-            fork_conv.close()
-
-            # _start_event_service will resume from the persisted fork directory.
-            # Copy the source's stored metadata so request-level configuration
-            # (client_tools, tool_module_qualnames, agent_definitions, plugins,
-            # secrets, ...) is preserved on the fork, then override only the
-            # fork-specific fields. Without this, e.g. a fork of a client-tool
-            # conversation would lose ``client_tools`` in meta.json and be unable
-            # to re-register its tools after a server restart.
-            # Note: the agent is NOT stored in meta.json (StoredConversation) — the
-            # fork's agent is already persisted to the fork's base_state.json by
-            # ``source_conversation.fork`` above. It is passed to
-            # ``_start_event_service`` via ``persisted_agent=``.
-            fork_overrides: dict[str, Any] = {
-                "id": fork_conv_id,
-                "workspace": fork_workspace,
-                "title": title,
-                "tags": tags or {},
-                "created_at": utc_now(),
-                "updated_at": utc_now(),
-                "forked_from_conversation_id": source_id,
-                "forked_from_event_id": from_event_id,
-            }
-            if reset_metrics:
-                fork_overrides["metrics"] = None
-            fork_stored = source_service.stored.model_copy(update=fork_overrides)
+            #
+            # Both writes happen before anything is registered, so a failure
+            # below leaves no record that could own either one. Remove both: a
+            # copy of the plugin's config holds its install-time secrets and
+            # must not outlive a conversation that never existed.
             try:
-                # If the service fails to start, clean up the orphaned
-                # persistence directory so we don't leave stale state on disk.
+                fork_agent = await _with_plugin_config(
+                    cast(AgentBase, source_conversation.agent),
+                    source_conversation.workspace,
+                    fork_conv_id,
+                    source_service.stored.plugins,
+                )
+                fork_conv = await source_service.run_state_op(
+                    partial(
+                        contextvars.copy_context().run,
+                        source_conversation.fork,
+                        conversation_id=fork_conv_id,
+                        agent=fork_agent,
+                        tags=tags,
+                        reset_metrics=reset_metrics,
+                        from_event_id=from_event_id,
+                    )
+                )
+                # Extract the persisted data, then discard the temporary
+                # conversation.
+                fork_agent = cast(AgentBase, fork_conv.agent)
+                fork_workspace = fork_conv.workspace
+                fork_conv.delete_on_close = False
+                fork_conv.close()
+
+                # _start_event_service will resume from the persisted fork
+                # directory. Copy the source's stored metadata so request-level
+                # configuration (client_tools, tool_module_qualnames,
+                # agent_definitions, plugins, secrets, ...) is preserved on the
+                # fork, then override only the fork-specific fields. Without
+                # this, e.g. a fork of a client-tool conversation would lose
+                # ``client_tools`` in meta.json and be unable to re-register its
+                # tools after a server restart.
+                # Note: the agent is NOT stored in meta.json (StoredConversation)
+                # — the fork's agent is already persisted to the fork's
+                # base_state.json by ``source_conversation.fork`` above. It is
+                # passed to ``_start_event_service`` via ``persisted_agent=``.
+                fork_overrides: dict[str, Any] = {
+                    "id": fork_conv_id,
+                    "workspace": fork_workspace,
+                    "title": title,
+                    "tags": tags or {},
+                    "created_at": utc_now(),
+                    "updated_at": utc_now(),
+                    "forked_from_conversation_id": source_id,
+                    "forked_from_event_id": from_event_id,
+                }
+                if reset_metrics:
+                    fork_overrides["metrics"] = None
+                fork_stored = source_service.stored.model_copy(update=fork_overrides)
                 fork_event_service = await self._start_event_service(
                     fork_stored, is_new_conversation=True, persisted_agent=fork_agent
                 )
             except Exception:
                 safe_rmtree(fork_dir)
+                # The copy exists only when a config was written into a local
+                # workspace, so remove exactly that, and never a path the
+                # caller could otherwise aim at an existing directory.
+                workspace = source_conversation.workspace
+                if isinstance(workspace, LocalWorkspace) and plugin_config(
+                    source_service.stored.plugins
+                ):
+                    remove_plugin_config(workspace.working_dir, fork_conv_id)
                 raise
 
         state = await fork_event_service.get_state()

@@ -1112,6 +1112,40 @@ async def test_a_fork_writes_its_own_plugin_config_copy(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_fork_that_fails_after_the_config_write_leaves_no_copy(tmp_path):
+    """A rejected fork removes its config copy instead of orphaning a secret."""
+    marker = "FORKCONFIGMARKER"
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    request = StartConversationRequest(
+        agent=Agent(
+            llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[Tool(name="terminal")]
+        ),
+        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+        confirmation_policy=NeverConfirm(),
+        conversation_id=uuid4(),
+        plugins=[PluginSource(source="github:acme/automation", config={"t": marker})],
+    )
+
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        info, _ = await service.start_conversation(request)
+        fork_id = uuid4()
+
+        # fork() rejects an unknown branch point. It runs after the config write
+        # and before any record exists, so nothing else can clean up after it.
+        with pytest.raises(ValueError, match="Unknown from_event_id"):
+            await service.fork_conversation(info.id, fork_id=fork_id, from_event_id="x")
+
+        assert not plugin_config_path(workspace_dir, fork_id).parent.exists()
+        assert not (tmp_path / "conversations" / fork_id.hex).exists(), (
+            "the rejected fork kept a persistence directory"
+        )
+        assert await service.count_conversations() == 1
+
+
+@pytest.mark.asyncio
 async def test_start_conversation_decrypts_encrypted_agent_settings_mcp_env(
     conversation_service, tmp_path
 ):
