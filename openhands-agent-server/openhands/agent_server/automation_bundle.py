@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import shlex
 import tarfile
 from collections.abc import Mapping
@@ -25,6 +26,7 @@ from openhands.sdk.conversation.request import (
     AutomationBundle,
 )
 from openhands.sdk.launch import AgentLaunchError
+from openhands.sdk.secret import SecretSource
 
 
 CONFIG_FILENAME: Final[str] = "config.json"
@@ -33,6 +35,10 @@ MAX_EXTRACTED_MEMBERS: Final[int] = 10_000
 # The conversation's own runtime lifecycle bounds a run. This only stops a
 # leaked entrypoint from outliving it.
 ENTRYPOINT_TIMEOUT_SECONDS: Final[int] = 24 * 60 * 60
+# Where the running server finds itself. The entrypoint's worker talks to this
+# URL from inside the same sandbox.
+_INTERNAL_SERVER_URL_ENV: Final[str] = "OH_INTERNAL_SERVER_URL"
+_DEFAULT_INTERNAL_SERVER_URL: Final[str] = "http://127.0.0.1:8000"
 
 
 class AutomationBundleError(AgentLaunchError):
@@ -143,6 +149,52 @@ def automation_bundle_command(bundle: AutomationBundle) -> str:
     if setup_script_path is None:
         return bundle.entrypoint
     return f"bash {shlex.quote(setup_script_path)} && {bundle.entrypoint}"
+
+
+def automation_bundle_env(
+    bundle: AutomationBundle,
+    secrets: Mapping[str, SecretSource],
+    *,
+    session_api_key: str | None,
+    workspace: str | Path,
+) -> dict[str, str]:
+    """The environment the entrypoint's bash process runs with.
+
+    ``bundle.env`` is non-secret run context from the starting service.
+    ``bundle.secret_env`` names env variables whose values this server
+    resolves from the start's own materialized secrets, in process: the
+    values never rode the request, so nothing here can leak what the start
+    did not already hold. The server-owned values (its session key, its own
+    URL, the extracted root) are set after the bundle's, so a bundle cannot
+    override them when this server has a session key of its own; a keyless
+    server has no credential worth faking.
+
+    The returned mapping is passed to the bash dispatch as a call argument,
+    never through a model, so it is neither persisted nor logged.
+    """
+    env = dict(bundle.env)
+    for env_name, secret_key in bundle.secret_env.items():
+        source = secrets.get(secret_key)
+        # None covers both a key the start did not carry and one that
+        # resolved to no value; either way the entrypoint cannot run with
+        # the credential it was promised.
+        value = None if source is None else source.get_value()
+        if not value:
+            raise AutomationBundleError(
+                f"The automation bundle's secret {secret_key!r} is unavailable"
+            )
+        env[env_name] = value
+    if session_api_key:
+        env["SESSION_API_KEY"] = session_api_key
+    # The running server owns these two: a bundle cannot point its worker
+    # at another server or another working directory. SESSION_API_KEY above
+    # is only set when this server has one; a keyless server keeps whatever
+    # the bundle named, and has no credential worth protecting.
+    env["AGENT_SERVER_URL"] = os.getenv(
+        _INTERNAL_SERVER_URL_ENV, _DEFAULT_INTERNAL_SERVER_URL
+    )
+    env["WORKSPACE_BASE"] = str(workspace)
+    return env
 
 
 def write_workspace_config(config: Mapping[str, Any], workspace: str | Path) -> None:

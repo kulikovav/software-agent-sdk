@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import signal
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -302,9 +303,17 @@ class BashEventService:
             )
 
     async def start_bash_command(
-        self, request: ExecuteBashRequest
+        self,
+        request: ExecuteBashRequest,
+        env: Mapping[str, str] | None = None,
     ) -> tuple[BashCommand, asyncio.Task]:
-        """Execute a bash command. The output will be published separately."""
+        """Execute a bash command. The output will be published separately.
+
+        ``env`` adds variables to this one command's process, on top of the
+        sanitized server environment. It is a call argument, not a request
+        field, so the values never reach the persisted bash events, the
+        API responses, or a log line.
+        """
         if self._closed:
             raise RuntimeError("Bash event service is closed")
         cwd = request.cwd or self.default_cwd
@@ -316,24 +325,34 @@ class BashEventService:
         # instead of lost; the task replaces None with the live process.
         self._processes[command.id] = None
         # Execute the bash command in a background task
-        task = asyncio.create_task(self._execute_bash_command(command))
+        task = asyncio.create_task(self._execute_bash_command(command, env))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return command, task
 
-    async def _execute_bash_command(self, command: BashCommand) -> None:
+    async def _execute_bash_command(
+        self,
+        command: BashCommand,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
         """Execute the bash event and create an observation event."""
         try:
             # Create subprocess in a new session so we can signal the whole
             # process group on teardown (the shell's children, e.g. sleep, must
             # die before the shell can run user-installed traps).
+            process_env = sanitized_env()
+            if env:
+                # The command's own environment wins over the sanitized one:
+                # the caller dispatching an automation bundle entrypoint may
+                # deliberately name a variable sanitization strips.
+                process_env.update(env)
             process = await asyncio.create_subprocess_shell(
                 command.command,
                 cwd=command.cwd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 shell=True,
-                env=sanitized_env(),
+                env=process_env,
                 start_new_session=True,
             )
             self._processes[command.id] = process
