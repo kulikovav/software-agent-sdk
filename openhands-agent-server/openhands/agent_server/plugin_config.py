@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
+from openhands.agent_server.utils import safe_rmtree
 from openhands.sdk.agent import AgentBase
 from openhands.sdk.launch import AgentLaunchError
 from openhands.sdk.plugin import PluginSource
@@ -56,6 +57,19 @@ def plugin_config_path(workspace: str | Path, conversation_id: str | uuid.UUID) 
         / str(scope)
         / CONFIG_FILENAME
     )
+
+
+def remove_plugin_config(
+    workspace: str | Path, conversation_id: str | uuid.UUID
+) -> None:
+    """Remove this conversation's own copy, if a start wrote one.
+
+    A start that fails after the write must not leave a secret-bearing file in
+    the workspace, where it outlives the conversation that never existed. The
+    directory comes from ``plugin_config_path``, so the writer and the remover
+    cannot disagree about where the copy lives.
+    """
+    safe_rmtree(plugin_config_path(workspace, conversation_id).parent)
 
 
 def _private_directory(parent: Path, name: str) -> Path:
