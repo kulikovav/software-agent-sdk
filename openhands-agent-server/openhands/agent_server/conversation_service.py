@@ -421,8 +421,8 @@ async def _with_plugin_config(
 
     The copy is named by ``conversation_id``, so a fork or a child writes its
     own and the parent's locator keeps pointing at the parent's copy. A remote
-    workspace gets none: the filesystem is not this server's to write, so the
-    deployment that owns it delivers the file.
+    workspace gets no copy: the filesystem is not this server's to write, and
+    nothing delivers one.
     """
     config = plugin_config(plugins)
     if config is None or not isinstance(workspace, LocalWorkspace):

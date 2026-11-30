@@ -1,16 +1,19 @@
 """Deliver a plugin's automation config into a conversation's workspace.
 
-A governed plugin start carries the executable plugin's install-time ``config``
-on its plugin source. The stock runner writes the same value as
+A plugin start can carry the executable plugin's install-time ``config`` on its
+plugin source. The stock runner writes the same value as
 ``.automation/config.json`` and exports ``AUTOMATION_CONFIG_PATH``; a script
-runner reads the file that variable names. A governed start on a local
-workspace has no stock runner, so the server writes one copy per conversation
-and registers the path for that conversation's terminal.
+runner reads the file that variable names. The server writes one copy per
+conversation for any start whose plugin carries a config, and registers the
+path for that conversation's terminal. The governed path is the only sender
+today.
 
-The copy lives in the conversation's local workspace, in a directory named by
-the conversation id. A fork or a child writes its own copy rather than
-inheriting its parent's locator. The values are data: nothing here logs them,
-and the raised message names neither the config nor the workspace.
+The copy lives in the conversation's local workspace, under
+``.automation/conversations/<id>/``. A script reads ``AUTOMATION_CONFIG_PATH``,
+never a fixed ``.automation/config.json`` path. A fork or a child writes its
+own copy rather than inheriting its parent's locator. The values are data:
+nothing here logs them, and the raised message names neither the config nor the
+workspace.
 """
 
 from __future__ import annotations
@@ -48,7 +51,11 @@ def plugin_config(plugins: Sequence[PluginSource] | None) -> dict[str, Any] | No
 
 
 def plugin_config_path(workspace: str | Path, conversation_id: str | uuid.UUID) -> Path:
-    """The one path this conversation's config copy may use."""
+    """The one path this conversation's config copy may use.
+
+    ``uuid.UUID`` rejects a non-UUID id, so an id cannot select a path outside
+    the workspace.
+    """
     scope = uuid.UUID(str(conversation_id))
     return (
         Path(workspace).resolve()
@@ -96,11 +103,11 @@ def write_plugin_config(
 ) -> Path:
     """Write ``config`` as a per-conversation file and return its path.
 
-    The server writes this file for a governed start on a local workspace. The
-    directory is owner-only and the file is owner-read/write, written to a
-    temporary name and renamed, so a concurrent reader never sees a partial
-    file. The value is written as given; validating it belongs to the service
-    that produced it.
+    The server writes this file for any start whose plugin carries a config, on
+    a local workspace. The directory is owner-only and the file is
+    owner-read/write, written to a temporary name and renamed, so a concurrent
+    reader never sees a partial file. The value is written as given; validating
+    it belongs to the service that produced it.
     """
     scope = uuid.UUID(str(conversation_id))
     temporary: str | None = None
