@@ -62,6 +62,7 @@ from openhands.agent_server.title_executor import TitleExecutor
 from openhands.agent_server.utils import safe_rmtree as _safe_rmtree
 from openhands.sdk import LLM, Agent, AgentBase, Message, Tool
 from openhands.sdk.agent.acp_agent import ACPAgent
+from openhands.sdk.automation import AUTOMATION_RUNTIME_TAG
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.request import (
     AutomationBundle,
@@ -2807,6 +2808,42 @@ class TestConversationServiceSearchConversations:
         self, conversation_service
     ):
         assert not await conversation_service.is_conversation_archived(uuid4())
+
+    @pytest.mark.asyncio
+    async def test_search_conversations_omits_a_run_runtime(
+        self, conversation_service, sample_stored_conversation
+    ):
+        """A conversation that only hosts a run's entrypoint is not a chat."""
+
+        def register(stored):
+            mock_service = AsyncMock(spec=EventService)
+            mock_service.stored = stored
+            mock_service.get_state.return_value = ConversationState(
+                id=stored.id,
+                agent=_sample_agent(),
+                workspace=stored.workspace,
+                execution_status=ConversationExecutionStatus.IDLE,
+                confirmation_policy=stored.confirmation_policy,
+            )
+            conversation_service._event_services[stored.id] = mock_service
+            return stored
+
+        chat = register(sample_stored_conversation)
+        runtime = register(
+            sample_stored_conversation.model_copy(
+                update={
+                    "id": uuid4(),
+                    "tags": {AUTOMATION_RUNTIME_TAG: "1"},
+                }
+            )
+        )
+
+        result = await conversation_service.search_conversations()
+
+        assert [item.id for item in result.items] == [chat.id]
+        assert await conversation_service.count_conversations() == 1
+        # The run's transcript still opens it by id.
+        assert (await conversation_service.get_conversation(runtime.id)) is not None
 
     @pytest.mark.asyncio
     async def test_search_conversations_with_critic_redacts_api_key(

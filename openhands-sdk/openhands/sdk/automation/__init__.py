@@ -33,10 +33,19 @@ _DEFAULT_AUTOMATION_SPAN_NAME = "automation.conversation"
 AUTOMATION_TRIGGER_TAG = "automationtrigger"
 AUTOMATION_ID_TAG = "automationid"
 AUTOMATION_RUN_ID_TAG = "automationrunid"
+AUTOMATION_RUNTIME_TAG = "automationruntime"
+"""Tag of a conversation that only hosts an automation run's script entrypoint.
+
+The run's work happens in that conversation's sandbox, so the agent never
+takes a turn there and the conversation is not a chat. The agent server
+therefore leaves it out of every catalog list; its id still resolves, which is
+how the run's own transcript link opens it.
+"""
 AUTOMATION_TAG_KEYS = (
     AUTOMATION_TRIGGER_TAG,
     AUTOMATION_ID_TAG,
     AUTOMATION_RUN_ID_TAG,
+    AUTOMATION_RUNTIME_TAG,
 )
 
 
@@ -251,6 +260,7 @@ def automation_observability_headers(
 __all__ = [
     "AUTOMATION_ID_TAG",
     "AUTOMATION_RUN_ID_TAG",
+    "AUTOMATION_RUNTIME_TAG",
     "AUTOMATION_TAG_KEYS",
     "AUTOMATION_TRIGGER_TAG",
     "AutomationConversationKwargs",
