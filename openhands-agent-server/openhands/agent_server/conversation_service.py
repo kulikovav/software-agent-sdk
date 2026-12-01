@@ -104,7 +104,7 @@ from openhands.sdk import LLM, Event, Message, TextContent
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.agent.acp_file_credentials import CODEX_AUTH_SECRET_NAME
 from openhands.sdk.agent.base import AgentBase
-from openhands.sdk.automation import AUTOMATION_TAG_KEYS
+from openhands.sdk.automation import AUTOMATION_RUNTIME_TAG, AUTOMATION_TAG_KEYS
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.persistence_const import BASE_STATE
 from openhands.sdk.conversation.request import ConversationWorktreeOptions
@@ -653,6 +653,17 @@ def _read_execution_status_sync(
             payload.get("execution_status", ConversationExecutionStatus.IDLE.value)
         )
     return None
+
+
+def _is_run_runtime(tags: dict[str, str] | None) -> bool:
+    """Whether a conversation only hosts an automation run's entrypoint.
+
+    The run's work happens in that sandbox, and its bash events are the run's
+    record; the agent never takes a turn. Such a conversation is not a chat, so
+    no catalog lists it. Its id still resolves, which is how the run's own
+    transcript link opens it.
+    """
+    return bool(tags and tags.get(AUTOMATION_RUNTIME_TAG))
 
 
 @dataclass
@@ -1465,13 +1476,17 @@ class ConversationService:
         records: list[tuple[UUID, _ConversationRecord | BrokenConversationInfo]] = [
             (conversation_id, record)
             for conversation_id, record in self._conversation_records.items()
-            if execution_status is None or record.execution_status == execution_status
+            if not _is_run_runtime(record.stored.tags)
+            and (
+                execution_status is None or record.execution_status == execution_status
+            )
         ]
         if execution_status is None:
             records.extend(
                 (conversation_id, broken)
                 for conversation_id, broken in self._broken_metadata.items()
                 if conversation_id not in self._conversation_records
+                and not _is_run_runtime(broken.tags)
             )
 
         sort_by_created = sort_order in (
@@ -1552,13 +1567,22 @@ class ConversationService:
         await self._reconcile_active_records()
 
         if execution_status is None:
-            return len(self._conversation_records.keys() | self._broken_metadata.keys())
+            return sum(
+                1
+                for record in self._conversation_records.values()
+                if not _is_run_runtime(record.stored.tags)
+            ) + sum(
+                1
+                for broken in self._broken_metadata.values()
+                if not _is_run_runtime(broken.tags)
+            )
 
         await self._refresh_execution_statuses()
         return sum(
             1
             for record in self._conversation_records.values()
             if record.execution_status == execution_status
+            and not _is_run_runtime(record.stored.tags)
         )
 
     async def batch_get_conversations(
