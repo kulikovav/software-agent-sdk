@@ -40,7 +40,11 @@ from openhands.agent_server.server_context import server_context_of
 from openhands.sdk.conversation.request import ConversationContainerOptions
 from openhands.sdk.errors import Unavailable, Unprocessable
 from openhands.sdk.git.utils import run_git_command
-from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
+from openhands.sdk.llm.llm import LLM
+from openhands.sdk.profiles.agent_profile import (
+    LaunchedAgentProfile,
+    OpenHandsAgentProfile,
+)
 from openhands.sdk.secret import LookupSecret
 from tests.agent_server.conftest import install_test_context
 
@@ -816,6 +820,134 @@ def test_a_successful_start_returns_the_inner_status_and_releases_its_lease(
     service.refresh_persisted_conversation.assert_awaited_once_with(conversation_id)
 
 
+def _profiled_start_app(tmp_path, monkeypatch):
+    """An app whose host stores hold the profile its start names."""
+    app, registry = _docker_start_app(tmp_path, monkeypatch)
+    stores = registry.stores
+    stores.llm_profiles.save(
+        "test-model",
+        LLM(
+            model="litellm_proxy/test-model",
+            base_url="http://model",
+            api_key=SecretStr("host-key"),
+        ),
+        include_secrets=True,
+        cipher=stores.cipher,
+    )
+    stores.agent_profiles.save(
+        OpenHandsAgentProfile(
+            name="Review",
+            llm_profile_ref="test-model",
+            secret_refs=["GITHUB_TOKEN"],
+        )
+    )
+    return app, registry, stores.agent_profiles.load("Review")
+
+
+def _profiled_start_body(conversation_id, profile_id):
+    return {
+        "conversation_id": str(conversation_id),
+        "agent_profile_id": str(profile_id),
+        "secrets": {
+            "GITHUB_TOKEN": {"kind": "StaticSecret", "value": "gh-token"},
+            "UNSCOPED": {"kind": "StaticSecret", "value": "other"},
+        },
+    }
+
+
+def test_a_profiled_start_seeds_the_container_before_forwarding(tmp_path, monkeypatch):
+    app, registry, profile = _profiled_start_app(tmp_path, monkeypatch)
+    conversation_id = uuid4()
+    container = SimpleNamespace(
+        host="http://inner", api_key="inner-key", ca_bundle=None
+    )
+    monkeypatch.setattr(registry, "get_or_create", AsyncMock(return_value=container))
+    seen = []
+
+    def handle(request):
+        seen.append(
+            (
+                request.method,
+                request.url.path,
+                json.loads(request.content) if request.content else None,
+            )
+        )
+        if request.method == "GET" and request.url.path == "/api/agent-profiles":
+            return httpx.Response(
+                200, json={"profiles": [{"id": "inner-id", "name": "Review"}]}
+            )
+        if request.url.path == "/api/conversations":
+            return httpx.Response(201, json={"id": str(conversation_id)})
+        return httpx.Response(201, json={})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: client_class(transport=httpx.MockTransport(handle), **kwargs),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/conversations",
+            json=_profiled_start_body(conversation_id, profile.id),
+        )
+
+    assert response.status_code == 201
+    assert [(method, path) for method, path, _ in seen] == [
+        ("POST", "/api/profiles/test-model"),
+        ("POST", "/api/agent-profiles/Review"),
+        ("GET", "/api/agent-profiles"),
+        ("POST", "/api/agent-profiles/inner-id/activate"),
+        ("PUT", "/api/settings/secrets"),
+        ("POST", "/api/conversations"),
+    ]
+    llm_request = seen[0][2]
+    assert llm_request["include_secrets"] is True
+    assert llm_request["llm"]["model"] == "litellm_proxy/test-model"
+    identity = registry.provisioning.load(conversation_id)
+    decrypted = identity.cipher.decrypt(llm_request["llm"]["api_key"])
+    assert decrypted is not None
+    assert decrypted.get_secret_value() == "host-key"
+    profile_request = seen[1][2]
+    assert profile_request["llm_profile_ref"] == "test-model"
+    assert profile_request["secret_refs"] == ["GITHUB_TOKEN"]
+    assert seen[4][2] == {"name": "GITHUB_TOKEN", "value": "gh-token"}
+
+
+def test_a_rejected_seed_stops_only_a_container_it_created(tmp_path, monkeypatch):
+    app, registry, profile = _profiled_start_app(tmp_path, monkeypatch)
+    conversation_id = uuid4()
+    container = SimpleNamespace(
+        host="http://inner", api_key="inner-key", ca_bundle=None
+    )
+    stopped = []
+    monkeypatch.setattr(registry, "get_or_create", AsyncMock(return_value=container))
+    monkeypatch.setattr(registry, "stop", AsyncMock(side_effect=stopped.append))
+
+    def handle(request):
+        if request.url.path.startswith("/api/profiles/"):
+            return httpx.Response(500)
+        return httpx.Response(201, json={"id": str(conversation_id)})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: client_class(transport=httpx.MockTransport(handle), **kwargs),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/conversations",
+            json=_profiled_start_body(conversation_id, profile.id),
+        )
+
+    assert response.status_code == 502
+    assert stopped == [conversation_id]
+    assert not registry.has_active_leases(conversation_id)
+
+
 def test_a_symlinked_conversation_dir_is_rejected(tmp_path, monkeypatch):
     app, registry = _docker_start_app(tmp_path, monkeypatch)
     conversation_id = uuid4()
@@ -1219,6 +1351,7 @@ async def test_a_governed_start_verifies_the_gateway_ca(tmp_path, monkeypatch):
             return_value=_ForwardPlan(
                 payload=lambda cipher: {},
                 launched=None,
+                seed=None,
                 container=None,
                 worktree=False,
                 memory_scope=None,

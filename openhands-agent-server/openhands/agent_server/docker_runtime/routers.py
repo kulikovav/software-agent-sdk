@@ -38,12 +38,17 @@ from openhands.agent_server.docker_runtime.registry import (
     DockerConversationRegistry,
     RuntimeArchivedError,
 )
+from openhands.agent_server.docker_runtime.runtime_seed import (
+    RuntimeSeed,
+    build_runtime_seed,
+)
 from openhands.agent_server.event_router import require_feature_enabled
 from openhands.agent_server.launch import (
     forward_to_runtime,
     launch_error,
     launch_source,
     request_secrets,
+    scoped_secrets,
     server_launch_stores,
 )
 from openhands.agent_server.models import (
@@ -415,6 +420,15 @@ async def start_docker_conversation(
         async with httpx.AsyncClient(
             timeout=60, verify=container.ca_bundle or True
         ) as client:
+            if plan.seed is not None:
+                try:
+                    await _seed_runtime(client, container, plan.seed, identity.cipher)
+                except httpx.HTTPError as exc:
+                    if not existing:
+                        await registry.stop(conversation_id)
+                    raise UpstreamFailed(
+                        "Conversation runtime did not accept its launch profile"
+                    ) from exc
             response = await client.post(
                 f"{container.host}/api/conversations",
                 params={"include_skills": include_skills},
@@ -435,6 +449,8 @@ async def start_docker_conversation(
         raise UpstreamFailed(
             "Conversation container did not accept the request"
         ) from exc
+    except UpstreamFailed:
+        raise
     except Exception as exc:
         if not existing:
             await registry.stop(conversation_id)
@@ -454,11 +470,81 @@ async def start_docker_conversation(
     return response.status_code, content, conversation_id
 
 
+async def _seed_runtime(
+    client: httpx.AsyncClient,
+    container: ConversationContainer,
+    seed: RuntimeSeed,
+    cipher: Cipher,
+) -> None:
+    """Write the seed into the container's own profile and secret stores.
+
+    The container then launches a conversation the same way it launches the one
+    the host forwards: from a stored profile whose model it can resolve.
+    """
+    headers = {"X-Session-API-Key": container.api_key}
+    llm = seed.llm.model_dump(mode="json", context=cipher_context(cipher))
+    await _checked(
+        client,
+        "POST",
+        f"{container.host}/api/profiles/{seed.llm_profile_name}",
+        headers=headers,
+        json={"llm": llm, "include_secrets": True},
+    )
+    await _checked(
+        client,
+        "POST",
+        f"{container.host}/api/agent-profiles/{seed.agent_profile_name}",
+        headers=headers,
+        json=seed.agent_profile,
+    )
+    listing = await _checked(
+        client, "GET", f"{container.host}/api/agent-profiles", headers=headers
+    )
+    profile_id = next(
+        (
+            item["id"]
+            for item in listing.json().get("profiles", [])
+            if item.get("name") == seed.agent_profile_name
+        ),
+        None,
+    )
+    if profile_id is None:
+        raise UpstreamFailed("Conversation runtime did not store its launch profile")
+    await _checked(
+        client,
+        "POST",
+        f"{container.host}/api/agent-profiles/{profile_id}/activate",
+        headers=headers,
+    )
+    for name, value in seed.secrets.items():
+        await _checked(
+            client,
+            "PUT",
+            f"{container.host}/api/settings/secrets",
+            headers=headers,
+            json={"name": name, "value": value},
+        )
+
+
+async def _checked(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str],
+    json: dict[str, Any] | None = None,
+) -> httpx.Response:
+    response = await client.request(method, url, headers=headers, json=json)
+    response.raise_for_status()
+    return response
+
+
 class _ForwardPlan(NamedTuple):
     """What the router needs after resolving a start request."""
 
     payload: Callable[[Cipher], dict[str, Any]]
     launched: LaunchedAgentProfile | None
+    seed: RuntimeSeed | None
     container: ConversationContainerOptions | None
     worktree: bool
     memory_scope: MemoryScope | None
@@ -538,6 +624,16 @@ async def _prepare_forward(
     if conversation_id is None:
         raise Unprocessable("A conversation id is required")
     launched = source.profile if isinstance(source, ResolvedLaunch) else None
+    seed = None
+    if launched is not None and not existing:
+        # The container starts from the settings forwarded inline. Anything it
+        # launches on its own needs the same profile in its own stores.
+        seed = await asyncio.to_thread(
+            build_runtime_seed,
+            registry.stores,
+            launched,
+            secrets=scoped_secrets(secrets, source),
+        )
     memory_scope = (
         MemoryScope.from_tags(conversation_id, start.tags)
         if registry.governed
@@ -546,6 +642,7 @@ async def _prepare_forward(
     return _ForwardPlan(
         payload=payload,
         launched=launched,
+        seed=seed,
         container=start.container,
         worktree=start.worktree,
         memory_scope=memory_scope,
