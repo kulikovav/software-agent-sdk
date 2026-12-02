@@ -1,6 +1,7 @@
 """Tests for the Cipher utility class."""
 
-from base64 import urlsafe_b64encode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from pydantic import SecretStr
@@ -229,3 +230,19 @@ def test_cipher_without_the_old_key_cannot_decrypt():
 def test_cipher_previous_keys_drop_blanks_and_the_current_key():
     cipher = Cipher("k", previous_keys=["", "  ", "k", "a", "a", "b"])
     assert cipher.previous_keys == ("a", "b")
+
+
+def test_cipher_derived_key_is_url_safe():
+    """A passphrase must derive a Fernet key with the URL-safe alphabet.
+
+    sha256("k0") base64-encodes to a digest carrying "/", and cryptography 51
+    rejects a Fernet key with "+" or "/" outright. Standard base64 here broke
+    every conversation whose runtime key hit either character.
+    """
+    with patch("openhands.sdk.utils.cipher.Fernet") as fernet:
+        Cipher._derive_fernet("k0")
+
+    derived = fernet.call_args.args[0]
+    assert b"+" not in derived
+    assert b"/" not in derived
+    assert len(urlsafe_b64decode(derived)) == 32
