@@ -46,6 +46,7 @@ VALID_TARGETS = {
     "binary-minimal",
     "source",
     "source-minimal",
+    "automation-job",
     "base-image-minimal",
     "base-image",
     "builder",

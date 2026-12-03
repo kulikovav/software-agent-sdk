@@ -344,8 +344,8 @@ RUN set -eux; \
 # It includes only the packages required to run the agent server and its Bash
 # and Git APIs. Development tools and optional capabilities live in base-image.
 ####################################################################################
-FROM ${BASE_IMAGE} AS base-image-minimal
-ARG USERNAME UID GID PORT ENABLE_VSCODE
+FROM ${BASE_IMAGE} AS base-image-common
+ARG USERNAME UID GID ENABLE_VSCODE
 ARG APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=120 -o Acquire::https::Timeout=120 -o Acquire::Retry-Delay=10 -o Acquire::Queue-Mode=access -o Acquire::Pipeline-Depth=0"
 ENV OH_ENABLE_VSCODE=${ENABLE_VSCODE}
 
@@ -459,6 +459,9 @@ ENV LOG_JSON=true
 # The ACP CLIs run without the user's host home here, so OpenHands supplies the
 # managed skill catalog they cannot read for themselves (#4019).
 ENV OH_ACP_SKILL_SOURCING=openhands_managed
+
+FROM base-image-common AS base-image-minimal
+ARG PORT
 EXPOSE ${PORT}
 
 ####################################################################################
@@ -738,6 +741,13 @@ FROM base-image-minimal AS source-minimal
 ARG USERNAME
 COPY --chown=${USERNAME}:${USERNAME} --from=builder /agent-server /agent-server
 ENTRYPOINT ["tini", "--", "/agent-server/.venv/bin/python", "-m", "openhands.agent_server"]
+
+FROM base-image-common AS automation-job
+ARG USERNAME
+COPY --chown=${USERNAME}:${USERNAME} --from=builder /agent-server /agent-server
+ENV OPENHANDS_SUPPRESS_BANNER=1 LITELLM_LOCAL_MODEL_COST_MAP=True
+WORKDIR /sandbox
+ENTRYPOINT ["/agent-server/.venv/bin/python", "-m", "openhands.agent_server.automation_runner"]
 
 ############################
 # Target B: binary-runtime

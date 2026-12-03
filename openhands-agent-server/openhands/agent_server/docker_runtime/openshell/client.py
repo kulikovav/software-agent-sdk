@@ -139,7 +139,8 @@ class OpenShellGateway:
         environment: Mapping[str, str],
         labels: Mapping[str, str],
         provider: str | None,
-        expose_port: int,
+        expose_port: int | None = None,
+        request_id: uuid.UUID | None = None,
         policy: sandbox_pb2.SandboxPolicy | None = None,
         memory: str | None = None,
         cpu: str | None = None,
@@ -170,20 +171,39 @@ class OpenShellGateway:
         if provider:
             spec.providers.append(provider)
         try:
-            created = self._client.create(
-                workspace=self.workspace,
-                spec=spec,
-                name=name,
-                labels=dict(labels),
-                service_exposures=[ServiceExposure(target_port=expose_port)],
-            )
+            if request_id is None:
+                created = self._client.create(
+                    workspace=self.workspace,
+                    spec=spec,
+                    name=name,
+                    labels=dict(labels),
+                    service_exposures=(
+                        [ServiceExposure(target_port=expose_port)]
+                        if expose_port
+                        else []
+                    ),
+                )
+            else:
+                self._client._stub.CreateSandbox(
+                    pb.CreateSandboxRequest(
+                        workspace_scope=self._policy_scope(),
+                        spec=spec,
+                        name=name,
+                        labels=dict(labels),
+                        request_id=str(request_id),
+                    ),
+                    timeout=self._client._timeout,
+                )
+                created = self._client.get(name, workspace=self.workspace)
         except grpc.RpcError as exc:
             if exc.code() != grpc.StatusCode.ALREADY_EXISTS:
                 raise
             # Another process won the race for this conversation; adopt its
             # sandbox instead of running a second one.
             existing = self.get(name)
-            if existing is None:
+            if existing is None or any(
+                existing.labels.get(key) != value for key, value in labels.items()
+            ):
                 raise
             logger.warning("Adopted sandbox %s created by another process", name)
             return existing

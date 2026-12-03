@@ -634,6 +634,15 @@ def _add_api_routes(app: FastAPI) -> None:
     conversation_registry = server_context_of(app).conversation_registry
     app.include_router(server_details_router)
 
+    from openhands.agent_server.docker_runtime.openshell.registry import (
+        OpenShellConversationRegistry,
+    )
+
+    if isinstance(conversation_registry, OpenShellConversationRegistry):
+        job_routes = conversation_registry.automation_job_routes()
+        if job_routes is not None:
+            app.include_router(job_routes, dependencies=[Depends(require_initialized)])
+
     # The /api/init endpoint bypasses both the session-key auth and the
     # dormant gate. It has its own X-Init-API-Key auth. When
     # ``deferred_init`` is False the endpoints are still mounted but return
@@ -838,6 +847,10 @@ def _add_exception_handlers(api: FastAPI) -> None:
             request.url.path,
             len(exc.errors()),
         )
+        if request.url.path.startswith("/api/automation-jobs/"):
+            return JSONResponse(
+                status_code=422, content={"detail": "Invalid job request"}
+            )
         return JSONResponse(
             status_code=422,
             content={"detail": _sanitize_validation_errors(exc.errors())},
