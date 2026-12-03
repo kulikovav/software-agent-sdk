@@ -27,6 +27,10 @@ from openhands.agent_server.docker_runtime.openshell.client import (
 from openhands.agent_server.docker_runtime.openshell.events import (
     PolicyEventWatcher,
 )
+from openhands.agent_server.docker_runtime.openshell.jobs import (
+    OpenShellJobs,
+    job_router,
+)
 from openhands.agent_server.docker_runtime.provisioning import (
     MemoryScope,
     RuntimeIdentity,
@@ -127,15 +131,33 @@ class OpenShellConversationRegistry(DockerConversationRegistry):
             self,
             interval=_POLICY_WATCH_INTERVAL_SECONDS,
         )
+        key = config.openshell_job_api_key
+        self.jobs = (
+            OpenShellJobs(config, self.gateway, self.stores.secrets.get_secret)
+            if key is not None
+            and key.get_secret_value().strip()
+            and not config.deferred_init
+            else None
+        )
+
+    def automation_job_routes(self) -> APIRouter | None:
+        key = self.config.openshell_job_api_key
+        if self.jobs is None or key is None:
+            return None
+        return job_router(self.jobs, key)
 
     async def start(self) -> None:
         await super().start()
+        if self.jobs is not None:
+            self.jobs.start_recovery()
         watcher = self._policy_watcher
         if watcher is not None:
             watcher.start()
 
     async def shutdown(self) -> None:
         try:
+            if self.jobs is not None:
+                await self.jobs.stop_recovery()
             watcher, self._policy_watcher = self._policy_watcher, None
             if watcher is not None:
                 await watcher.stop()
