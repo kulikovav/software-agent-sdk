@@ -49,7 +49,9 @@ def test_get_response_with_finish_action(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     """Endpoint returns FinishAction message text."""
-    mock_conversation_service.get_event_service.return_value = mock_event_service
+    mock_conversation_service.get_persisted_event_service.return_value = (
+        mock_event_service
+    )
     mock_event_service.get_agent_final_response.return_value = (
         "Task completed successfully!"
     )
@@ -66,7 +68,7 @@ def test_get_response_with_finish_action(
         assert response.status_code == 200
         data = response.json()
         assert data["response"] == "Task completed successfully!"
-        mock_conversation_service.get_event_service.assert_called_once_with(
+        mock_conversation_service.get_persisted_event_service.assert_awaited_once_with(
             sample_conversation_id
         )
         mock_event_service.get_agent_final_response.assert_called_once()
@@ -78,7 +80,9 @@ def test_get_response_empty_when_no_agent_events(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     """Endpoint returns empty string when no agent response exists."""
-    mock_conversation_service.get_event_service.return_value = mock_event_service
+    mock_conversation_service.get_persisted_event_service.return_value = (
+        mock_event_service
+    )
     mock_event_service.get_agent_final_response.return_value = ""
 
     client.app.dependency_overrides[get_conversation_service] = lambda: (
@@ -101,7 +105,7 @@ def test_get_response_conversation_not_found(
     client, mock_conversation_service, sample_conversation_id
 ):
     """Endpoint returns 404 when conversation does not exist."""
-    mock_conversation_service.get_event_service.return_value = None
+    mock_conversation_service.get_persisted_event_service.return_value = None
 
     client.app.dependency_overrides[get_conversation_service] = lambda: (
         mock_conversation_service
@@ -188,7 +192,8 @@ def test_event_service_get_agent_final_response_inactive():
         event_service._get_agent_final_response_sync()
 
 
-def test_event_service_get_agent_final_response_ignores_abandoned_branch():
+@pytest.mark.asyncio
+async def test_event_service_get_agent_final_response_ignores_abandoned_branch():
     """After navigating back before the answer, the abandoned answer is ignored."""
     with tempfile.TemporaryDirectory() as tmpdir:
         conversation = Conversation(
@@ -216,9 +221,13 @@ def test_event_service_get_agent_final_response_ignores_abandoned_branch():
         event_service = EventService(stored=MagicMock(), conversations_dir=Path(tmpdir))
         event_service._conversation = conversation
         assert event_service._get_agent_final_response_sync() == "OK"
+        stored = MagicMock(id=conversation.id)
+        persisted = EventService.for_persisted_events(stored, Path(tmpdir))
+        assert await persisted.get_agent_final_response() == "OK"
 
         conversation.navigate_to(user.id)
         assert event_service._get_agent_final_response_sync() == ""
+        assert await persisted.get_agent_final_response() == ""
 
         conversation.navigate_to(answer.id)
         assert event_service._get_agent_final_response_sync() == "OK"
