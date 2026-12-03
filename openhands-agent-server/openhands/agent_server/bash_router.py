@@ -13,7 +13,10 @@ from fastapi import (
 )
 
 from openhands.agent_server.bash_service import BashEventService
-from openhands.agent_server.dependencies import get_bash_event_service
+from openhands.agent_server.dependencies import (
+    get_bash_event_service,
+    require_conversation_execution,
+)
 from openhands.agent_server.errors import error_responses
 from openhands.agent_server.models import (
     BashCommand,
@@ -97,7 +100,10 @@ async def batch_get_bash_events(
     return events
 
 
-@bash_router.post("/start_bash_command")
+@bash_router.post(
+    "/start_bash_command",
+    dependencies=[Depends(require_conversation_execution)],
+)
 async def start_bash_command(
     request: ExecuteBashRequest,
     bash_event_service: BashEventService = Depends(get_bash_event_service),
@@ -109,7 +115,10 @@ async def start_bash_command(
     return command
 
 
-@bash_router.post("/execute_bash_command")
+@bash_router.post(
+    "/execute_bash_command",
+    dependencies=[Depends(require_conversation_execution)],
+)
 async def execute_bash_command(
     request: ExecuteBashRequest,
     bash_event_service: BashEventService = Depends(get_bash_event_service),

@@ -134,6 +134,7 @@ from openhands.sdk.credential import (
     CredentialBindingError,
     VersionedCredentialBinding,
 )
+from openhands.sdk.errors import Forbidden
 from openhands.sdk.event import MessageEvent
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.git.exceptions import GitCommandError, GitRepositoryError
@@ -762,6 +763,7 @@ class ConversationService:
     acp_skill_sourcing: ACPSkillSourcing = "native"
     enable_browser: bool = True
     registered_marketplaces: list[MarketplaceRegistration] = field(default_factory=list)
+    execution_enabled: bool = True
     _event_services: dict[UUID, EventService] | None = field(default=None, init=False)
     _conversation_records: dict[UUID, _ConversationRecord] = field(
         default_factory=dict, init=False
@@ -803,6 +805,10 @@ class ConversationService:
         """Raise :class:`ServiceInactive` unless the service is running."""
         if self._event_services is None:
             raise ServiceInactive()
+
+    def _require_execution(self) -> None:
+        if not self.execution_enabled:
+            raise Forbidden("Conversation execution is disabled on this server")
 
     def _load_catalog_sync(
         self, conversation_id: UUID | None = None
@@ -1421,6 +1427,7 @@ class ConversationService:
         agent: AgentBase | None = None,
         allow_archived: bool = False,
     ) -> EventService | None:
+        self._require_execution()
         event_services = self._event_services
         if event_services is None:
             raise ServiceInactive()
@@ -1908,6 +1915,7 @@ class ConversationService:
         project_role: ProjectRole | None = None,
     ) -> tuple[ConversationInfo, bool]:
         """Start a local event_service and return its id."""
+        self._require_execution()
         if self._event_services is None:
             raise ServiceInactive()
         conversation_id = request.conversation_id or uuid4()
@@ -2967,16 +2975,26 @@ class ConversationService:
 
     async def __aenter__(self):
         self.conversations_dir.mkdir(parents=True, exist_ok=True)
+        self._event_services = {}
+        self._conversation_records, self._broken_metadata = await asyncio.to_thread(
+            self._load_catalog_sync
+        )
+        if not self.execution_enabled:
+            # A control plane keeps the catalog and persisted reads. Crash
+            # recovery, project catch-up, webhooks and the executor all need
+            # an event service, so they start only on an execution backend.
+            return self
+        await self._start_execution()
+        return self
+
+    async def _start_execution(self) -> None:
+        """Start the executor, webhooks, recovery and background loops."""
         self._run_executor = ThreadPoolExecutor(
             max_workers=self.max_concurrent_runs,
             thread_name_prefix="conversation-run",
         )
         self._title_executor = TitleExecutor()
         self._run_semaphore = asyncio.Semaphore(self.max_concurrent_runs)
-        self._event_services = {}
-        self._conversation_records, self._broken_metadata = await asyncio.to_thread(
-            self._load_catalog_sync
-        )
 
         # Initialize conversation webhook subscribers
         self._conversation_webhook_subscribers = [
@@ -3019,7 +3037,6 @@ class ConversationService:
         self._trajectory_uploader = TrajectoryUploader.start(
             self.session_api_key, webhooks=self.webhook_specs
         )
-        return self
 
     async def _renew_all_leases_loop(self) -> None:
         """Single background task that renews leases for all active conversations.
@@ -3282,6 +3299,7 @@ class ConversationService:
             acp_skill_sourcing=config.acp_skill_sourcing,
             enable_browser=config.enable_browser,
             registered_marketplaces=config.registered_marketplaces,
+            execution_enabled=config.conversation_execution_enabled,
             reconcile_projects_on_start=True,
         )
 

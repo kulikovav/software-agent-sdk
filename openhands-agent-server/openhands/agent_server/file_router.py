@@ -34,7 +34,10 @@ from openhands.agent_server._secret_redaction import (
     should_redact,
 )
 from openhands.agent_server.config import Config
-from openhands.agent_server.dependencies import get_config
+from openhands.agent_server.dependencies import (
+    get_config,
+    require_conversation_execution,
+)
 from openhands.agent_server.models import FileUploadResult, Success
 from openhands.agent_server.server_details_router import update_last_execution_time
 from openhands.sdk.errors import (
@@ -771,7 +774,10 @@ def _create_tar_gz_archive(root: Path, output_path: Path, excludes: list[str]) -
         raise
 
 
-@file_router.post("/upload")
+@file_router.post(
+    "/upload",
+    dependencies=[Depends(require_conversation_execution)],
+)
 async def upload_file_query(
     path: Annotated[str, Query(description="Absolute file path")],
     file: Annotated[UploadFile, File()],
@@ -790,7 +796,10 @@ def download_file_query(
     return _download_file(path)
 
 
-@file_router.post("/create_directory")
+@file_router.post(
+    "/create_directory",
+    dependencies=[Depends(require_conversation_execution)],
+)
 async def create_directory(
     path: Annotated[str, Query(description="Absolute directory path to create")],
 ) -> Success:

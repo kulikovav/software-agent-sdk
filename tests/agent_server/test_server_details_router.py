@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 import openhands.agent_server.server_details_router as sdr
 from openhands.agent_server.api import create_app
-from openhands.agent_server.config import Config
+from openhands.agent_server.config import Config, load_config
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +31,82 @@ def test_alive_and_health_return_ok_status(client):
         response = client.get(endpoint)
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
+
+
+def test_ingress_can_serve_settings_without_running_conversations(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path))
+    monkeypatch.setenv("OH_CONVERSATION_EXECUTION_ENABLED", "false")
+    config = load_config(tmp_path / "unused.json").model_copy(
+        update={
+            "app_backend_public_url": "https://ingress.example",
+            "enable_vscode": False,
+            "preload_tools": False,
+            "conversations_path": tmp_path / "conversations",
+            "bash_events_dir": tmp_path / "bash",
+        }
+    )
+    with TestClient(create_app(config)) as client:
+        info = client.get("/server_info").json()
+        assert "conversation_execution_disabled_v1" in info["capabilities"]
+        # The bridge serves the Canvas extensions page; it is not execution.
+        assert "canvas_app_backend_bridge_v1" in info["capabilities"]
+        assert client.get("/api/settings").is_success
+        assert client.get("/api/conversations/search").json()["items"] == []
+        response = client.post(
+            "/api/conversations",
+            json={
+                "workspace": {"working_dir": str(tmp_path)},
+                "agent_profile_id": "11111111-1111-4111-8111-111111111111",
+            },
+        )
+        assert response.status_code == 403, response.text
+        # Server-level routes execute in this process even when no
+        # conversation runs, so the control plane refuses them too.
+        assert (
+            client.post(
+                "/api/bash/execute_bash_command", json={"command": "echo hi"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/file/create_directory",
+                params={"path": str(tmp_path / "created")},
+            ).status_code
+            == 403
+        )
+        assert client.get("/api/vscode/url").status_code == 403
+        assert client.get("/api/conversations/search").json()["items"] == []
+
+
+def test_unknown_agent_profile_creates_no_conversation(tmp_path, monkeypatch):
+    """The verify probe is safe on a misconfigured execution-enabled server.
+
+    verify.yml starts a conversation on the ingress with a profile id that
+    does not exist. That request must fail before any conversation record is
+    written, so a failed control-plane check cannot create one.
+    """
+    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path))
+    config = load_config(tmp_path / "unused.json").model_copy(
+        update={
+            "enable_vscode": False,
+            "preload_tools": False,
+            "conversations_path": tmp_path / "conversations",
+            "bash_events_dir": tmp_path / "bash",
+        }
+    )
+    with TestClient(create_app(config)) as client:
+        response = client.post(
+            "/api/conversations",
+            json={
+                "workspace": {"working_dir": str(tmp_path)},
+                "agent_profile_id": "11111111-1111-4111-8111-111111111111",
+            },
+        )
+        assert response.status_code == 404, response.text
+        assert client.get("/api/conversations/search").json()["items"] == []
 
 
 def test_ready_returns_503_before_init(client):

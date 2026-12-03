@@ -85,6 +85,8 @@ class ConversationRegistry:
 def create_conversation_registry(
     config: Config, stores: ServerStores
 ) -> ConversationRegistry:
+    if not config.conversation_execution_enabled:
+        return CatalogOnlyRegistry(config, stores)
     if config.conversation_runtime_selectable:
         from openhands.agent_server.docker_runtime.hybrid import (
             HybridConversationRegistry,
@@ -104,3 +106,26 @@ def create_conversation_registry(
 
         return DockerConversationRegistry(config, stores)
     return ConversationRegistry(config, stores)
+
+
+class CatalogOnlyRegistry(ConversationRegistry):
+    """Serve the catalog and persisted reads, with no execution surface."""
+
+    def runtime_info(self, _conversation_id: UUID) -> ConversationRuntimeInfo:
+        return ConversationRuntimeInfo(
+            runtime_status=ConversationRuntimeStatus.MISSING, can_resume=False
+        )
+
+    def serves_persisted_event_reads(self, _conversation_id: UUID) -> bool:
+        return True
+
+    def add_execution_routes(self, router: APIRouter) -> None:
+        from openhands.agent_server.event_router import event_read_router
+
+        router.include_router(event_read_router)
+
+    @property
+    def sockets_router(self) -> APIRouter:
+        from openhands.agent_server.sockets import bash_sockets_router
+
+        return bash_sockets_router

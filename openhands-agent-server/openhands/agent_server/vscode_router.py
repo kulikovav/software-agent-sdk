@@ -3,7 +3,10 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from openhands.agent_server.dependencies import get_vscode_service
+from openhands.agent_server.dependencies import (
+    get_vscode_service,
+    require_conversation_execution,
+)
 from openhands.agent_server.vscode_service import VSCodeService
 from openhands.sdk.errors import OperationFailed, Unavailable
 from openhands.sdk.logger import get_logger
@@ -20,7 +23,11 @@ class VSCodeUrlResponse(BaseModel):
     url: str | None
 
 
-@vscode_router.get("/url", response_model=VSCodeUrlResponse)
+@vscode_router.get(
+    "/url",
+    response_model=VSCodeUrlResponse,
+    dependencies=[Depends(require_conversation_execution)],
+)
 async def get_vscode_url(
     base_url: str | None = None,
     workspace_dir: str = "workspace",
