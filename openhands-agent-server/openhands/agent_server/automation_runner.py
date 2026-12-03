@@ -42,6 +42,14 @@ DEFAULT_MAX_OUTPUT_BYTES: Final[int] = 1024 * 1024
 _READ_CHUNK_BYTES: Final[int] = 64 * 1024
 _JOB_DIRECTORY_PREFIX: Final[str] = "automation-run-"
 _INPUT_LIMIT: Final[int] = (AUTOMATION_BUNDLE_MAX_ARCHIVE_BYTES * 4 // 3) + 1024**2
+_OPENSHELL_TRUST_ENV: Final[tuple[str, ...]] = (
+    "CURL_CA_BUNDLE",
+    "DENO_CERT",
+    "GIT_SSL_CAINFO",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+    "SSL_CERT_FILE",
+)
 
 
 class AutomationRunStatus(StrEnum):
@@ -178,10 +186,15 @@ def _start(
     env: Mapping[str, str] | None,
 ) -> subprocess.Popen[bytes]:
     """Start the setup-then-entrypoint command in its own process group."""
+    trust_env = {
+        name: os.environ[name] for name in _OPENSHELL_TRUST_ENV if name in os.environ
+    }
     process_env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         **(env or {}),
+        # OpenShell injects per-sandbox trust for its mediated HTTPS routes.
+        **trust_env,
         "HOME": str(workspace),
         "TMPDIR": str(workspace),
         "WORKSPACE_BASE": str(workspace),
