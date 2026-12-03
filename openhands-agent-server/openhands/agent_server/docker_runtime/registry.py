@@ -457,6 +457,10 @@ class DockerConversationRegistry(ConversationRegistry):
         async with self._lock:
             if conversation_id in self._deleting:
                 raise RuntimeError("Conversation is being deleted")
+            # Re-check after releasing the lock above: a reclaimer may have
+            # expired the runtime while this start waited.
+            if self.is_expired(conversation_id):
+                raise RuntimeExpiredError("Conversation runtime expired")
             task = self._starts.get(conversation_id)
             if task is None:
                 task = asyncio.create_task(
