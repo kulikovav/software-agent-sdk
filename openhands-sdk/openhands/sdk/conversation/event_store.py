@@ -163,6 +163,24 @@ class EventLog(EventsListBase):
             event_id,
         )
 
+    def resolve_active_leaf(
+        self, leaf_event_id: EventID | None, *, head_is_empty: bool
+    ) -> EventID | None:
+        """Resolve HEAD, including a legacy log without a stored leaf."""
+        from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
+
+        if leaf_event_id is not None:
+            return leaf_event_id
+        if head_is_empty:
+            return None
+        # State updates and errors are not nodes on the conversation tree.
+        for index in range(len(self) - 1, -1, -1):
+            if not isinstance(
+                self[index], (ConversationStateUpdateEvent, ConversationErrorEvent)
+            ):
+                return self.get_id(index)
+        return None
+
     def path_to_root(
         self, leaf_id: EventID | None, limit: int | None = None
     ) -> list[Event]:
