@@ -225,10 +225,22 @@ async def get_server_info(
     context: ServerContext = Depends(get_server_context),
 ) -> ServerInfo:
     config = context.config
-    return build_server_info(
+    info = build_server_info(
         config.conversation_runtime,
         app_backend_ingress_url=config.app_backend_public_url,
         conversation_runtime_selectable=config.conversation_runtime_selectable,
         conversation_execution_enabled=config.conversation_execution_enabled,
         browser_available=configured_browser_available(config),
     )
+    from openhands.agent_server.docker_runtime.openshell.jobs import JOB_CAPABILITY
+    from openhands.agent_server.docker_runtime.openshell.registry import (
+        OpenShellConversationRegistry,
+    )
+
+    registry = context.conversation_registry
+    if (
+        isinstance(registry, OpenShellConversationRegistry)
+        and registry.jobs is not None
+    ):
+        info.capabilities.append(JOB_CAPABILITY)
+    return info

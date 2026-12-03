@@ -503,6 +503,11 @@ class Config(BaseModel):
             "uses the system trust store."
         ),
     )
+    openshell_job_image: str | None = None
+    openshell_job_policy: Path | None = None
+    openshell_job_state_dir: Path | None = None
+    openshell_job_api_key: SecretStr | None = None
+    openshell_job_secret_grants: dict[str, str] = Field(default_factory=dict)
     memory_api_url: str | None = Field(
         default=None,
         description=(
