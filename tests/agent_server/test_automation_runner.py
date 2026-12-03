@@ -306,6 +306,22 @@ def test_the_caller_env_reaches_the_entrypoint_without_server_credentials(
     assert result.stdout == "cron\nclean\n"
 
 
+def test_openshell_trust_reaches_setup_and_entrypoint(tmp_path, monkeypatch):
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/openshell-tls/ca-bundle.pem")
+    bundle = _bundle(
+        [_file("setup.sh", b'printf "%s" "$SSL_CERT_FILE" > ca-from-setup\n')],
+        setup_script_path="setup.sh",
+        entrypoint=(
+            'test "$SSL_CERT_FILE" = "$(cat ca-from-setup)" && echo "$SSL_CERT_FILE"'
+        ),
+    )
+
+    result = _run(bundle, tmp_path / "jobs", env={"SSL_CERT_FILE": "/caller.pem"})
+
+    assert result.exit_code == 0
+    assert result.stdout == "/etc/openshell-tls/ca-bundle.pem\n"
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
