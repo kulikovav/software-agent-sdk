@@ -412,6 +412,10 @@ class Config(BaseModel):
             "server did not actually receive."
         ),
     )
+    conversation_execution_enabled: bool = Field(
+        default=True,
+        description="Allow this server to start or resume conversation runtimes.",
+    )
     conversation_runtime: Literal["local", "docker", "openshell"] = "local"
     conversation_runtime_selectable: bool = Field(
         default=False,

@@ -33,7 +33,13 @@ from openhands.agent_server.persistence import (
 )
 from openhands.agent_server.server_context import ServerContext, get_server_context
 from openhands.agent_server.vscode_service import VSCodeService
-from openhands.sdk.errors import NotFound, OperationFailed, Unauthenticated, Unavailable
+from openhands.sdk.errors import (
+    Forbidden,
+    NotFound,
+    OperationFailed,
+    Unauthenticated,
+    Unavailable,
+)
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
 from openhands.sdk.utils.cipher import Cipher
@@ -65,6 +71,19 @@ def get_config(context: _Context) -> Config:
     or re-registering routes.
     """
     return context.config
+
+
+def require_conversation_execution(
+    config: Annotated[Config, Depends(get_config)],
+) -> None:
+    """Refuse an execution-only route on a control-plane server.
+
+    The control plane still serves settings, the catalog and persisted event
+    reads. Routes that start a process in this container, or write into its
+    workspace, run only on an execution-enabled server.
+    """
+    if not config.conversation_execution_enabled:
+        raise Forbidden("Conversation execution is disabled on this server")
 
 
 def get_cipher(config: Annotated[Config, Depends(get_config)]) -> Cipher | None:

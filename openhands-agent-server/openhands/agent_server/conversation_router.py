@@ -301,11 +301,12 @@ async def get_conversation_agent_final_response(
     the last agent text response (MessageEvent). Returns an empty string
     if the agent has not produced a final response yet.
     """
-    event_service = await conversation_service.get_event_service(conversation_id)
+    event_service = await conversation_service.get_persisted_event_service(
+        conversation_id
+    )
     if event_service is None:
         raise NotFound()
-    response = await event_service.get_agent_final_response()
-    return AgentResponseResult(response=response)
+    return AgentResponseResult(response=await event_service.get_agent_final_response())
 
 
 @conversation_router.get("")

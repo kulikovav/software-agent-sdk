@@ -177,6 +177,7 @@ def build_server_info(
     app_backend_ingress_url: str | None = None,
     conversation_runtime_selectable: bool = False,
     browser_available: bool | None = None,
+    conversation_execution_enabled: bool = True,
 ) -> ServerInfo:
     """Build the server info; ``browser_available`` None probes this process."""
     now = time.time()
@@ -192,6 +193,19 @@ def build_server_info(
     )
     info.capabilities.append("canvas_app_backend_secret_grants_v1")
     info.capabilities.append("canvas_app_backend_enable_lifecycle_v1")
+    # The app-backend bridge is not an execution surface: the ingress serves
+    # the Canvas extensions page even when it runs no conversations.
+    if app_backend_ingress_url:
+        info.capabilities.append("canvas_app_backend_bridge_v1")
+    if not conversation_execution_enabled:
+        info.available_conversation_runtimes = []
+        info.capabilities = [
+            capability
+            for capability in info.capabilities
+            if capability != "conversation_runtime_routes_v1"
+        ]
+        info.capabilities.append("conversation_execution_disabled_v1")
+        return info
     if conversation_runtime == "openshell":
         info.capabilities.append("governed_conversation_runtime_v1")
     # A bundle must run inside a sandbox, never on the host that received the
@@ -203,8 +217,6 @@ def build_server_info(
         # secret-backed env for its entrypoint, the running server supplies
         # the values. A target without it still takes bundles, env-free.
         info.capabilities.append("automation_bundle_env_v1")
-    if app_backend_ingress_url:
-        info.capabilities.append("canvas_app_backend_bridge_v1")
     return info
 
 
@@ -217,5 +229,6 @@ async def get_server_info(
         config.conversation_runtime,
         app_backend_ingress_url=config.app_backend_public_url,
         conversation_runtime_selectable=config.conversation_runtime_selectable,
+        conversation_execution_enabled=config.conversation_execution_enabled,
         browser_available=configured_browser_available(config),
     )
