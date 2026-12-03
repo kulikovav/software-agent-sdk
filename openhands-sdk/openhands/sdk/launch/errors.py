@@ -3,14 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-
-class AgentLaunchError(ValueError):
-    """A launch request that cannot be satisfied as given."""
-
-    code = "invalid_agent_launch"
-
-    def to_detail(self) -> dict[str, Any]:
-        return {"code": self.code, "message": str(self)}
+from openhands._internal.launch_error import AgentLaunchError as AgentLaunchError
 
 
 class UnresolvedProfileReferences(AgentLaunchError):
