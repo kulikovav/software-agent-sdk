@@ -374,22 +374,9 @@ class ConversationState(OpenHandsModel):
         it the parent of the next event and, because it carries a ``parent_id``,
         cut the legacy linear fallback and strand all prior history (#4057).
         """
-        if self.leaf_event_id is not None:
-            return self.leaf_event_id
-        if self.head_is_empty:
-            return None
-        if len(self._events) == 0:
-            return None
-        from openhands.sdk.event.conversation_error import ConversationErrorEvent
-        from openhands.sdk.event.conversation_state import (
-            ConversationStateUpdateEvent,
+        return self._events.resolve_active_leaf(
+            self.leaf_event_id, head_is_empty=self.head_is_empty
         )
-
-        artifacts = (ConversationStateUpdateEvent, ConversationErrorEvent)
-        for i in range(len(self._events) - 1, -1, -1):
-            if not isinstance(self._events[i], artifacts):
-                return self._events.get_id(i)
-        return None
 
     def _repair_missing_leaf(self) -> bool:
         """Move a persisted HEAD whose event file was lost onto a surviving event.

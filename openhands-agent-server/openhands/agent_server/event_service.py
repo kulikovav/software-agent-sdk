@@ -1,5 +1,6 @@
 import asyncio
 import contextvars
+import json
 import os
 import threading
 import time
@@ -2767,9 +2768,19 @@ class EventService:
         EventLog reads are safe without the FIFOLock because events are
         append-only and immutable once written.
         """
-        if not self._conversation:
-            raise ServiceInactive()
-        return get_agent_final_response(self._conversation._state.active_branch())
+        if self._persisted_events is None:
+            return get_agent_final_response(
+                self.get_conversation()._state.active_branch()
+            )
+        try:
+            state = json.loads((self.conversation_dir / BASE_STATE).read_text())
+        except FileNotFoundError:
+            return ""
+        events = self._persisted_events
+        leaf = events.resolve_active_leaf(
+            state.get("leaf_event_id"), head_is_empty=state.get("head_is_empty", False)
+        )
+        return get_agent_final_response(events.path_to_root(leaf))
 
     async def get_agent_final_response(self) -> str:
         """Extract the agent's final response from the conversation events.
@@ -2777,8 +2788,6 @@ class EventService:
         Returns the text from the last FinishAction or agent MessageEvent,
         or empty string if no final response is found.
         """
-        if not self._conversation:
-            raise ServiceInactive()
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._get_agent_final_response_sync)
 
