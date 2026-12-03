@@ -44,6 +44,15 @@ class ReclaimableStorage(Protocol):
         """Record the runtime as archived; return what to discard. Called idle."""
         ...
 
+    def delete_runtime(self, conversation_id: UUID) -> None:
+        """Delete runtime resources this storage owns outside the host.
+
+        Called once the runtime is marked archived and the ``idle`` block has
+        exited, so a slow remote delete never blocks a conversation start. A
+        failure leaves the host files for the next pass, which retries.
+        """
+        ...
+
     async def on_archived(self, conversation_id: UUID) -> None: ...
 
 
@@ -125,7 +134,18 @@ class Reclaimer:
         runtimes = await asyncio.to_thread(self.storage.runtimes)
         # Least recently active first, so the stale ones are a prefix.
         stale = itertools.takewhile(lambda r: r.last_active <= cutoff, runtimes)
-        archived = sum([await self.reclaim(r, Tier.RUNTIME) for r in stale])
+        archived = 0
+        for runtime in stale:
+            try:
+                archived += await self.reclaim(runtime, Tier.RUNTIME)
+            except Exception as exc:
+                # One unreachable runtime must not block the others.
+                logger.warning(
+                    "Could not archive conversation runtime %s: %s",
+                    runtime.id,
+                    exc,
+                    exc_info=True,
+                )
         if archived:
             self.trash.empty_soon()
         return archived
@@ -159,20 +179,36 @@ class Reclaimer:
 
     async def reclaim(self, runtime: StoredRuntime, tier: Tier) -> bool:
         """Discard what ``tier`` allows, unless the runtime is in use."""
-        archiving = tier >= Tier.RUNTIME
-        # Archiving takes the whole runtime, so there is nothing to select.
-        paths = [] if archiving else await asyncio.to_thread(_select, runtime, tier)
-        if not (paths or archiving):
+        if tier >= Tier.RUNTIME:
+            return await self._archive(runtime)
+        paths = await asyncio.to_thread(_select, runtime, tier)
+        if not paths:
             return False
         async with self.storage.idle(runtime.id) as idle:
             if not idle:
                 return False
-            if archiving:
-                paths = self.storage.archive(runtime.id)
             # Only renames here: the lock is held for microseconds.
             moved = [path for path in paths if self.trash.discard(path)]
-        if archiving and moved:
+        return bool(moved)
+
+    async def _archive(self, runtime: StoredRuntime) -> bool:
+        """Retire the whole runtime: mark it, delete its remote resources,
+        then discard its files."""
+        async with self.storage.idle(runtime.id) as idle:
+            if not idle:
+                return False
+            # The marker stops a start, so the remote delete runs unlocked.
+            paths = self.storage.archive(runtime.id)
+        await asyncio.to_thread(self.storage.delete_runtime, runtime.id)
+        # Only renames here: the marker keeps the runtime from starting.
+        moved = [path for path in paths if self.trash.discard(path)]
+        try:
             await self.storage.on_archived(runtime.id)
+        except Exception:
+            # The runtime is gone; a stale catalog entry must not hide that.
+            logger.exception(
+                "Could not refresh the catalog after archiving %s", runtime.id
+            )
         return bool(moved)
 
 

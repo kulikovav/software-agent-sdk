@@ -443,6 +443,10 @@ class DockerConversationRegistry(ConversationRegistry):
         async with self._lock:
             if conversation_id in self._deleting:
                 raise RuntimeError("Conversation is being deleted")
+            # Re-check after releasing the lock above: a reclaimer may have
+            # archived the runtime while this start waited.
+            if self.is_archived(conversation_id):
+                raise RuntimeArchivedError("Conversation runtime was archived")
             task = self._starts.get(conversation_id)
             if task is None:
                 task = asyncio.create_task(

@@ -82,6 +82,9 @@ class DockerRuntimeStorage:
         self.registry.mark_archived(conversation_id)
         return [self.provisioning.runtime_dir(conversation_id)]
 
+    def delete_runtime(self, conversation_id: UUID) -> None:
+        self.registry.delete_runtime(conversation_id)
+
     async def on_archived(self, conversation_id: UUID) -> None:
         await self.registry.refresh_conversation(conversation_id)
 

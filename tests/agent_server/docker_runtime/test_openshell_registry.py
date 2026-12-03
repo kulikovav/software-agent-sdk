@@ -17,10 +17,12 @@ from openhands.agent_server.docker_runtime.openshell.registry import (
     OpenShellConversationRegistry,
 )
 from openhands.agent_server.docker_runtime.registry import RuntimeArchivedError
+from openhands.agent_server.docker_runtime.storage import DockerRuntimeStorage
 from openhands.agent_server.models import (
     ConversationRuntimeStatus,
     StartConversationRequest,
 )
+from openhands.agent_server.storage import Tier
 from openhands.sdk import LLM, Agent
 from openhands.sdk.conversation.request import ConversationContainerOptions
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -637,12 +639,26 @@ async def test_sync_conversation_record_updates_the_catalog_list_and_detail(tmp_
     )
 
 
-def test_delete_runtime_deletes_the_sandbox(tmp_path):
+def test_storage_delete_runtime_deletes_the_sandbox(tmp_path):
     gateway = FakeGateway()
     registry = make_registry(tmp_path, gateway)
     conversation_id = uuid4()
 
-    registry.delete_runtime(conversation_id)
+    DockerRuntimeStorage(registry).delete_runtime(conversation_id)
+
+    assert gateway.deleted == [registry.sandbox_name(conversation_id)]
+
+
+@pytest.mark.asyncio
+async def test_the_reclaimer_deletes_the_governed_sandbox(tmp_path):
+    gateway = FakeGateway()
+    registry = make_registry(tmp_path, gateway)
+    conversation_id = uuid4()
+    registry.provisioning.runtime_dir(conversation_id).mkdir(parents=True)
+    runtime = registry.reclaimer.storage.runtime(conversation_id)
+    assert runtime is not None
+
+    assert await registry.reclaimer.reclaim(runtime, Tier.RUNTIME) is True
 
     assert gateway.deleted == [registry.sandbox_name(conversation_id)]
 
