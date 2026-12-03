@@ -27,6 +27,19 @@ Member = tuple[tarfile.TarInfo, bytes]
 PYTHON = shlex.quote(sys.executable)
 
 
+def test_runner_import_leaves_the_agent_sdk_unloaded():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import openhands.agent_server.automation_runner; "
+            "assert 'openhands.sdk' not in sys.modules",
+        ],
+        check=True,
+        timeout=30,
+    )
+
+
 def _file(name: str, content: bytes) -> Member:
     member = tarfile.TarInfo(name)
     member.size = len(content)

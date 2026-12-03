@@ -19,14 +19,17 @@ import shlex
 import tarfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from openhands.sdk.conversation.request import (
+from openhands._internal.automation_bundle import (
     AUTOMATION_BUNDLE_MAX_ARCHIVE_BYTES,
     AutomationBundle,
 )
-from openhands.sdk.launch import AgentLaunchError
-from openhands.sdk.secret import SecretSource
+from openhands._internal.launch_error import AgentLaunchError
+
+
+if TYPE_CHECKING:
+    from openhands.sdk.secret import SecretSource
 
 
 CONFIG_FILENAME: Final[str] = "config.json"

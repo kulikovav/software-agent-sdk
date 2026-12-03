@@ -48,7 +48,7 @@ build-backend = "setuptools.build_meta"
 "" = "."
 
 [tool.setuptools.packages.find]
-include = ["openhands.sdk*"]
+include = ["openhands.sdk*", "openhands._internal*"]
 namespaces = true
 
 [tool.setuptools.package-data]
