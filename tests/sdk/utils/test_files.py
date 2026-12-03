@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from openhands.sdk.utils import files
 from openhands.sdk.utils.files import atomic_write_text, is_temp_file
 
 
@@ -28,7 +27,7 @@ def test_atomic_write_text_syncs_directory_after_replacing_file(
             synced.append("file")
         real_fsync(fd)
 
-    monkeypatch.setattr(files.os, "fsync", record_fsync)
+    monkeypatch.setattr(os, "fsync", record_fsync)
 
     atomic_write_text(path, "new")
 
@@ -45,7 +44,7 @@ def test_atomic_write_text_temp_file_is_marked_as_a_temp_file(
         temp_paths.append(Path(src))
         real_replace(src, dst)
 
-    monkeypatch.setattr(files.os, "replace", recording_replace)
+    monkeypatch.setattr(os, "replace", recording_replace)
 
     names = ("base_state.json", "event-00000-abc.json", ".eventlog-len-3.marker")
     for name in names:
