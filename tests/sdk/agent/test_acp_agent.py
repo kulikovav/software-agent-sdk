@@ -27,7 +27,6 @@ from pydantic import SecretStr
 
 import openhands.sdk.agent.acp_agent as acp_agent_module
 import openhands.sdk.agent.acp_file_credentials as acp_file_credentials_module
-import openhands.sdk.utils.files as files_module
 from openhands.sdk.agent.acp_agent import (
     ACPAgent,
     _acp_error_detail,
@@ -9327,7 +9326,7 @@ class TestACPFileSecretMaterialisation:
 
         with (
             patch.object(
-                files_module.os,
+                os,
                 "replace",
                 side_effect=OSError("disk full"),
             ),
@@ -9341,7 +9340,7 @@ class TestACPFileSecretMaterialisation:
     def test_secret_file_write_without_fchmod(self, tmp_path):
         path = tmp_path / "auth.json"
 
-        with patch.object(files_module.os, "fchmod", new=None, create=True):
+        with patch.object(os, "fchmod", new=None, create=True):
             acp_file_credentials_module.write_secret_file(path, "credential")
 
         assert path.read_text(encoding="utf-8") == "credential"
