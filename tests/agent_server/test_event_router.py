@@ -1026,7 +1026,7 @@ class TestPolicyEventEndpoint:
         app = FastAPI()
         app.include_router(event_router, prefix="/api")
         app.dependency_overrides[get_event_service] = lambda: event_service
-        app.state.conversation_registry = registry
+        install_test_context(app, conversation_registry=registry)
         client = TestClient(app)
         return client
 

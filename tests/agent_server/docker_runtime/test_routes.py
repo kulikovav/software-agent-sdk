@@ -58,6 +58,41 @@ def _app_with(registry: DockerConversationRegistry, service: AsyncMock) -> FastA
     return app
 
 
+async def test_socket_proxy_uses_the_injected_registry(monkeypatch):
+    """The proxy must not read the retired ``app.state.conversation_registry``.
+
+    The ServerContext refactor removed that attribute. A proxy that still reads
+    it closes every governed WebSocket with an AttributeError right after
+    authentication, and Canvas retries forever against the closed socket.
+    """
+    closed: list[int] = []
+
+    class Socket:
+        app = SimpleNamespace(state=SimpleNamespace())
+
+        async def close(self, code: int = 1000) -> None:
+            closed.append(code)
+
+    async def accept(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(
+        "openhands.agent_server.sockets._accept_authenticated_websocket", accept
+    )
+
+    await routers._proxy_socket(
+        cast(Any, Socket()),
+        uuid4(),
+        None,
+        "session",
+        cast(Any, object()),
+        cast(Any, object()),
+        cast(Any, object()),
+    )
+
+    assert closed == [1011]
+
+
 def test_docker_mode_replaces_local_conversation_execution_routes(tmp_path):
     app = create_app(
         Config(

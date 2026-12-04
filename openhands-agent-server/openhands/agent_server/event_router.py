@@ -444,6 +444,7 @@ async def _run_gateway_message(
 async def append_policy_event(
     http_request: Request,
     event_service: EventService = Depends(get_event_service),
+    conversation_registry: ConversationRegistry = Depends(get_conversation_registry),
 ) -> Success:
     """Deliver one governance decision from the runtime policy watch.
 
@@ -456,8 +457,7 @@ async def append_policy_event(
         DockerConversationRegistry,
     )
 
-    registry = getattr(http_request.app.state, "conversation_registry", None)
-    if isinstance(registry, DockerConversationRegistry):
+    if isinstance(conversation_registry, DockerConversationRegistry):
         raise HTTPException(404, "The runtime owner has no policy-event surface")
     try:
         event = Event.model_validate(await http_request.json())
