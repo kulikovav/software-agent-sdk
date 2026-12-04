@@ -15,6 +15,9 @@ dependencies = [
   "openhands-tools",
   "openshell==0.1.7",  # SDK bindings match the pinned gateway 0.1.7; bump both together
   "openai>=2.33.0,<3",
+  # 1.46.0 made get_logger keyword-only; FastAPI 0.165.1 calls it positionally
+  # from its telemetry wrapper, so every request answers 500 until FastAPI catches up.
+  "opentelemetry-api<1.46.0",
   "pydantic>=2.14.4",
   "pyyaml>=6.0.3",
   "sqlalchemy>=2.1.9",
