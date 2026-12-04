@@ -882,7 +882,6 @@ async def _proxy_socket(
 
     if not await _accept_authenticated_websocket(websocket, session_api_key, config):
         return
-    registry = websocket.app.state.conversation_registry
     if not isinstance(registry, DockerConversationRegistry):
         await websocket.close(code=1011)
         return
