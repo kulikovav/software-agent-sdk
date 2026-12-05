@@ -281,6 +281,16 @@ class Config(BaseModel):
             "which accept any origin — see ``middleware.py``."
         ),
     )
+    agent_profile_store_url: str | None = Field(
+        default=None,
+        description=(
+            "The deployment's shared agent-profile library, for example the "
+            "discovery route ``/api/discovery/agent-profiles`` on the ingress. "
+            "When set, this server reads and writes profiles there and never "
+            "mints a profile id; the first session API key authenticates it. "
+            "When absent, the server keeps its local file store."
+        ),
+    )
     conversations_path: Path = Field(
         default=Path("workspace/conversations"),
         description=(
@@ -670,6 +680,12 @@ class Config(BaseModel):
         if _is_blank_secret(value):
             return _default_secret_key()
         return value
+
+    @model_validator(mode="after")
+    def _remote_profile_store_needs_a_key(self) -> Self:
+        if self.agent_profile_store_url and not self.session_api_keys:
+            raise ValueError("OH_AGENT_PROFILE_STORE_URL requires a session API key")
+        return self
 
     @model_validator(mode="wrap")
     @classmethod

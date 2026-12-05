@@ -8,8 +8,9 @@ conversation container to finalize.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+from uuid import UUID
 
 from pydantic import TypeAdapter
 
@@ -48,12 +49,18 @@ from openhands.sdk.llm.meta_profile_store import (
     MetaProfileStore,
     default_meta_profile_dir,
 )
+from openhands.sdk.profiles import (
+    ACPAgentProfile,
+    AgentProfileStoreProtocol,
+    OpenHandsAgentProfile,
+)
 from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.secret import SecretSource
 from openhands.sdk.settings.model import (
     ACPAgentSettings,
     validate_agent_settings,
 )
+from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.tool import BROWSER_TOOL_NAME, is_tool_usable
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import (
@@ -68,11 +75,43 @@ _SECRETS_ADAPTER: TypeAdapter[dict[str, SecretSource]] = TypeAdapter(
 )
 
 
+class GovernedProfileLoader:
+    """Read shared profiles without the references a governed server cannot resolve.
+
+    The governed server carries no MCP servers and no meta-profiles, so a
+    profile that names either would raise ``UnresolvedProfileReferences`` on
+    every launch. The old mirror dropped those fields; the shared library now
+    hands the profile over verbatim, so the loader drops them here, before the
+    launch resolves the references.
+    """
+
+    def __init__(self, store: AgentProfileStoreProtocol) -> None:
+        self._store = store
+
+    def name_for_id(self, profile_id: str | UUID) -> str | None:
+        return self._store.name_for_id(profile_id)
+
+    def load(self, name: str) -> OpenHandsAgentProfile | ACPAgentProfile:
+        profile = self._store.load(name)
+        if isinstance(profile, OpenHandsAgentProfile):
+            profile = profile.model_copy(
+                update={"mcp_server_refs": None, "meta_profile_ref": None}
+            )
+        return profile
+
+
 def server_launch_stores(
-    settings: PersistedSettings, stores: ServerStores, cipher: Cipher | None
+    settings: PersistedSettings,
+    stores: ServerStores,
+    cipher: Cipher | None,
+    *,
+    governed: bool = False,
 ) -> LaunchStores:
     llm_store = stores.llm_profiles
     verification = getattr(settings.agent_settings, "verification", None)
+    agent_profiles = stores.agent_profiles
+    if governed:
+        agent_profiles = GovernedProfileLoader(agent_profiles)
     return LaunchStores(
         llm_profiles=llm_store,
         llm_profile_names=lambda: [n.removesuffix(".json") for n in llm_store.list()],
@@ -80,7 +119,7 @@ def server_launch_stores(
         skills=discover_profile_skills,
         public_skill_names=discover_public_skill_names,
         critic_api_key=verification.critic_api_key if verification else None,
-        agent_profiles=stores.agent_profiles,
+        agent_profiles=agent_profiles,
         meta_profiles=MetaProfileStore(base_dir=default_meta_profile_dir()),
         cipher=cipher,
     )
@@ -230,6 +269,23 @@ def is_codex_source(source: LaunchSource) -> bool:
     return isinstance(source, ACPAgent) and source.acp_server == "codex"
 
 
+def merge_agent_definitions(
+    requested: Sequence[AgentDefinition], profile: Sequence[AgentDefinition]
+) -> list[AgentDefinition]:
+    """The request's subagent definitions, then the profile's, minus clashes.
+
+    A request definition wins on a name clash, because the client knows the
+    user's own registry and the profile is the deployment's fallback.
+    """
+    taken = {agent_def.name for agent_def in requested}
+    merged = list(requested)
+    for agent_def in profile:
+        if agent_def.name not in taken:
+            merged.append(agent_def)
+            taken.add(agent_def.name)
+    return merged
+
+
 def forward_to_runtime(
     request: StartConversationRequest,
     source: LaunchSource | None,
@@ -243,11 +299,20 @@ def forward_to_runtime(
     ``secrets`` are the request's secrets already decrypted; those only this
     server can resolve are materialized, and the payload is encrypted with the
     container's ``cipher``. ``source`` None forwards the request's own profile
-    source, for a conversation the container already has.
+    source, for a conversation the container already has. The profile's
+    subagent definitions join the forwarded ``agent_definitions``, because the
+    container starts from settings and never resolves the profile itself.
     """
     scoped = secrets if source is None else scoped_secrets(secrets, source)
     forwarded = request.model_copy(
-        update={"secrets": materialize_secrets(scoped), "secrets_encrypted": True}
+        update={
+            "secrets": materialize_secrets(scoped),
+            "secrets_encrypted": True,
+            "agent_definitions": merge_agent_definitions(
+                request.agent_definitions,
+                source.agent_definitions if isinstance(source, ResolvedLaunch) else (),
+            ),
+        }
     )
     sources = {"agent", "agent_settings", "agent_profile_id"}
     payload = forwarded.model_dump(

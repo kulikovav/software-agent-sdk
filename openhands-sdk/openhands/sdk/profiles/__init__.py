@@ -28,6 +28,7 @@ from openhands.sdk.profiles.profile_refs import (
     find_referrers,
     rename_llm_profile,
 )
+from openhands.sdk.profiles.remote_agent_profile_store import RemoteAgentProfileStore
 from openhands.sdk.profiles.resolver import (
     AgentProfileDiagnostics,
     ProfileNotFound,
@@ -55,6 +56,7 @@ __all__ = [
     "ProfileReferenced",
     "ProfileSandboxSettings",
     "ProfileVerificationSettings",
+    "RemoteAgentProfileStore",
     "SEED_PROFILE_NAME",
     "build_profile_verification",
     "build_seed_profile",

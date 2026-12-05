@@ -53,6 +53,7 @@ from openhands.sdk.profiles import (
     AgentProfileInfo,
     AgentProfileListResponse,
     AgentProfileStore,
+    AgentProfileStoreProtocol,
     OpenHandsAgentProfile,
     ProfileLimitExceeded,
     build_seed_profile,
@@ -302,7 +303,9 @@ def _seed_default_profile(
             settings.agent_settings.llm, stores, cipher
         )
     profile = build_seed_profile(settings.agent_settings, active_llm_profile)
-    stores.agent_profiles.save(profile, max_profiles=MAX_AGENT_PROFILES)
+    profile = save_profile_preserving_identity(
+        stores.agent_profiles, profile, max_profiles=MAX_AGENT_PROFILES
+    )
     logger.info(f"Seeded default agent profile '{profile.name}' (id={profile.id})")
     return profile
 
@@ -325,7 +328,7 @@ def active_agent_profile(
         return None
 
 
-def _summary_id_for_name(store: AgentProfileStore, name: str) -> str | None:
+def _summary_id_for_name(store: AgentProfileStoreProtocol, name: str) -> str | None:
     """Return the stable id of the profile stored under ``name``, if present."""
     name = canonical_profile_name(name)
     for summary in store.list_summaries():

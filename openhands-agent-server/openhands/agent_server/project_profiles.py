@@ -16,7 +16,7 @@ started from any other profile still gets its role's prompt.
 """
 
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from openhands.agent_server.persistence import (
     PersistedSettings,
@@ -24,7 +24,10 @@ from openhands.agent_server.persistence import (
 )
 from openhands.sdk.logger import get_logger
 from openhands.sdk.profiles import ACPAgentProfile, OpenHandsAgentProfile
-from openhands.sdk.profiles.agent_profile_store import ProfileLimitExceeded
+from openhands.sdk.profiles.agent_profile_store import (
+    ProfileLimitExceeded,
+    save_profile_preserving_identity,
+)
 from openhands.sdk.tool.spec import Tool
 
 
@@ -62,7 +65,6 @@ def _profile(
         tools = [t for t in base.tools if t.name not in WORKER_WITHHELD_TOOLS]
     return base.model_copy(
         update={
-            "id": uuid4(),
             "name": PROJECT_PROFILE_NAMES[role],
             "revision": 0,
             "tools": tools,
@@ -120,7 +122,9 @@ def ensure_project_profile(role: ProjectRole, stores: ServerStores) -> UUID | No
             return None
         profile = _profile(role, base, _llm_profile_ref(base, settings, stores))
         try:
-            store.save(profile, max_profiles=MAX_AGENT_PROFILES)
+            profile = save_profile_preserving_identity(
+                store, profile, max_profiles=MAX_AGENT_PROFILES
+            )
         except ProfileLimitExceeded:
             logger.warning("No room for the %s agent profile", name)
             return None
