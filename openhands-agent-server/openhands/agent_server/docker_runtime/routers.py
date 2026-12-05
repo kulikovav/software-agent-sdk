@@ -286,7 +286,14 @@ def _strip_governed_mcp(source: LaunchSource) -> tuple[LaunchSource, list[str]]:
         if not dropped:
             return source, []
         cleared = source.settings.model_copy(update={"mcp_config": {}})
-        return ResolvedLaunch(settings=cleared, profile=source.profile), dropped
+        return (
+            ResolvedLaunch(
+                settings=cleared,
+                profile=source.profile,
+                agent_definitions=source.agent_definitions,
+            ),
+            dropped,
+        )
     dropped = sorted(source.mcp_config)
     if not dropped:
         return source, []
@@ -609,6 +616,7 @@ async def _prepare_forward(
                 registry.stores,
                 config.cipher,
                 config.registered_marketplaces,
+                governed=registry.governed,
             ),
             config.cipher,
         )
@@ -655,6 +663,7 @@ async def _prepare_forward(
     if launched is not None and not existing:
         # The container starts from the settings forwarded inline. Anything it
         # launches on its own needs the same profile in its own stores.
+        assert source is not None
         seed = await asyncio.to_thread(
             build_runtime_seed,
             registry.stores,
