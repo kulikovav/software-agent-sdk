@@ -51,6 +51,7 @@ from openhands.agent_server.launch import (
     is_codex_source,
     launch_source,
     live_launch_runtime,
+    merge_agent_definitions,
     scoped_secrets,
     server_launch_stores,
 )
@@ -136,6 +137,7 @@ from openhands.sdk.launch import (
     LaunchedAgent,
     LaunchStoreError,
     LaunchStores,
+    ResolvedLaunch,
     finalize,
 )
 from openhands.sdk.launch.finalize import ProjectRole
@@ -2041,10 +2043,16 @@ class ConversationService:
             if module_qualname is not None and tool.name not in client_tool_names:
                 tool_module_qualnames.setdefault(tool.name, module_qualname)
 
-        # Register subagent definitions forwarded from the client
-        if request.agent_definitions:
+        # Register the request's subagent definitions, then the profile's own,
+        # so a request definition wins on a name clash. The merged list is
+        # persisted, so a resume registers the same set.
+        agent_definitions = merge_agent_definitions(
+            request.agent_definitions,
+            source.agent_definitions if isinstance(source, ResolvedLaunch) else (),
+        )
+        if agent_definitions:
             _register_agent_definitions(
-                request.agent_definitions,
+                agent_definitions,
                 context=f"conversation {conversation_id}",
                 cipher=self.cipher,
             )
@@ -2062,6 +2070,7 @@ class ConversationService:
                 "secrets": secrets,
                 "workspace": workspace,
                 "tool_module_qualnames": tool_module_qualnames,
+                "agent_definitions": agent_definitions,
             }
         ).model_dump(
             mode="json",

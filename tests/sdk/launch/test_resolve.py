@@ -21,6 +21,7 @@ from openhands.sdk.profiles.agent_profile import (
 from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
 from openhands.sdk.skills import Skill
+from openhands.sdk.subagent.schema import AgentDefinition
 from tests.sdk.launch import fakes
 
 
@@ -80,6 +81,24 @@ def test_a_profile_object_resolves_without_being_stored():
     assert resolved.profile.agent_profile_id == draft.id
     assert stores.agent_profiles is not None
     assert stores.agent_profiles.name_for_id(draft.id) is None
+
+
+def test_a_resolved_launch_carries_the_profile_subagent_definitions():
+    profile = _profile(
+        subagent_definitions=[
+            AgentDefinition(name="reviewer", system_prompt="Review the diff.")
+        ]
+    )
+
+    resolved = resolve(profile, fakes.stores(profile))
+
+    assert [definition.name for definition in resolved.agent_definitions] == [
+        "reviewer"
+    ]
+
+
+def test_a_profile_without_subagent_definitions_resolves_an_empty_list():
+    assert resolve(_profile(), fakes.stores()).agent_definitions == []
 
 
 def test_every_dangling_reference_is_reported_together():

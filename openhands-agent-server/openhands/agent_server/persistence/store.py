@@ -34,6 +34,7 @@ from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.llm.provider_connection_store import ProviderConnectionStore
 from openhands.sdk.logger import get_logger
 from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
+from openhands.sdk.profiles.remote_agent_profile_store import RemoteAgentProfileStore
 from openhands.sdk.utils.cipher import FERNET_TOKEN_PREFIX, Cipher
 from openhands.sdk.utils.path import get_user_persistence_dir
 from openhands.sdk.utils.pydantic_secrets import (
@@ -1108,6 +1109,10 @@ class ServerStores:
     workspace_dir: Path
     """Base of the workspaces store: ``OH_PERSISTENCE_DIR`` when set, else
     ``.openhands`` next to the config's conversations directory."""
+    agent_profile_store_url: str | None = None
+    """The deployment's shared agent-profile library, when this server uses one."""
+    agent_profile_store_api_key: str | None = None
+    """The first session key, which authenticates the shared profile library."""
     _lock: threading.RLock = field(
         default_factory=threading.RLock, init=False, repr=False, compare=False
     )
@@ -1122,6 +1127,10 @@ class ServerStores:
             cipher=config.cipher,
             profile_dir=_get_profile_persistence_dir(),
             workspace_dir=_get_persistence_dir(config),
+            agent_profile_store_url=config.agent_profile_store_url,
+            agent_profile_store_api_key=(
+                config.session_api_keys[0] if config.session_api_keys else None
+            ),
         )
 
     def _once[StoreT](self, name: str, build: Callable[[], StoreT]) -> StoreT:
@@ -1189,8 +1198,19 @@ class ServerStores:
         )
 
     @property
-    def agent_profiles(self) -> AgentProfileStore:
-        """Stored at ``<profile_dir>/agent-profiles``."""
+    def agent_profiles(self) -> AgentProfileStore | RemoteAgentProfileStore:
+        """The shared library when configured, else ``<profile_dir>/agent-profiles``."""
+        if self.agent_profile_store_url:
+            api_key = self.agent_profile_store_api_key
+            if not api_key:
+                raise ValueError(
+                    "OH_AGENT_PROFILE_STORE_URL requires a session API key"
+                )
+            url = self.agent_profile_store_url
+            return self._once(
+                "agent_profiles",
+                lambda: RemoteAgentProfileStore(url, api_key),
+            )
         return self._once(
             "agent_profiles",
             lambda: AgentProfileStore(base_dir=self.profile_dir / "agent-profiles"),

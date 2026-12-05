@@ -54,6 +54,11 @@ from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.secret import StaticSecret
 from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
 from openhands.sdk.skills import Skill
+from openhands.sdk.subagent.registry import (
+    _reset_registry_for_tests,
+    get_registered_agent_definitions,
+)
+from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.tool import Tool
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
@@ -890,6 +895,59 @@ class TestProfileSecretScope:
 
         assert isinstance(launched.agent, Agent)
         assert list(launched.agent.mcp_config) == ["kept"]
+
+
+@pytest.fixture
+def clean_agent_registry():
+    _reset_registry_for_tests()
+    yield
+    _reset_registry_for_tests()
+
+
+class TestProfileSubagentDefinitions:
+    """A profile launch registers its subagents and persists the merged set."""
+
+    @pytest.mark.asyncio
+    async def test_a_profile_launch_registers_and_stores_its_subagents(
+        self, tmp_path, clean_agent_registry
+    ):
+        profile = _make_openhands_profile(
+            subagent_definitions=[
+                AgentDefinition(name="profile-reviewer", system_prompt="Review.")
+            ]
+        )
+
+        stored, _ = await _start(
+            tmp_path, _profile_request(tmp_path, profile), stores=fakes.stores(profile)
+        )
+
+        assert [d.name for d in stored.agent_definitions] == ["profile-reviewer"]
+        registered = {
+            definition.name for definition in get_registered_agent_definitions()
+        }
+        assert "profile-reviewer" in registered
+
+    @pytest.mark.asyncio
+    async def test_a_request_definition_wins_over_the_profile_definition(
+        self, tmp_path, clean_agent_registry
+    ):
+        profile = _make_openhands_profile(
+            subagent_definitions=[
+                AgentDefinition(name="shared", system_prompt="From the profile.")
+            ]
+        )
+        request = _profile_request(
+            tmp_path,
+            profile,
+            agent_definitions=[
+                AgentDefinition(name="shared", system_prompt="From the request.")
+            ],
+        )
+
+        stored, _ = await _start(tmp_path, request, stores=fakes.stores(profile))
+
+        assert [d.name for d in stored.agent_definitions] == ["shared"]
+        assert stored.agent_definitions[0].system_prompt == "From the request."
 
 
 @pytest.mark.asyncio

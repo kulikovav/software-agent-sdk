@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from openhands.agent_server.config import Config
+from openhands.agent_server.config import Config, load_config
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
+from openhands.sdk.profiles import RemoteAgentProfileStore
 
 
 @pytest.fixture
@@ -141,3 +142,47 @@ def test_building_stores_touches_no_file(isolated_persistence_dir: Path) -> None
 
     stores.llm_profiles
     assert (isolated_persistence_dir / "profiles").is_dir()
+
+
+def test_agent_profile_store_uses_the_shared_library(
+    isolated_persistence_dir: Path,
+) -> None:
+    config = Config(
+        agent_profile_store_url="http://discovery.test/api/discovery/agent-profiles",
+        session_api_keys=["secret"],
+    )
+    stores = ServerStores.from_config(config)
+
+    store = stores.agent_profiles
+
+    assert isinstance(store, RemoteAgentProfileStore)
+    assert store.url == "http://discovery.test/api/discovery/agent-profiles"
+    assert store.api_key == "secret"
+    assert stores.agent_profiles is store
+
+
+def test_shared_agent_profile_library_requires_a_session_key() -> None:
+    with pytest.raises(ValueError, match="requires a session API key"):
+        Config(
+            agent_profile_store_url="http://discovery.test/api/discovery/agent-profiles"
+        )
+
+
+def test_shared_agent_profile_library_reads_its_env_var(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(
+        "OPENHANDS_AGENT_SERVER_CONFIG_PATH", str(tmp_path / "missing.json")
+    )
+    monkeypatch.setenv(
+        "OH_AGENT_PROFILE_STORE_URL",
+        "http://discovery.test/api/discovery/agent-profiles",
+    )
+    monkeypatch.setenv("OH_SESSION_API_KEYS_0", "secret")
+
+    config = load_config()
+
+    assert config.agent_profile_store_url == (
+        "http://discovery.test/api/discovery/agent-profiles"
+    )
+    assert config.session_api_keys == ["secret"]

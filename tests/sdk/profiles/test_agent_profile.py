@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.profiles import (
     AGENT_PROFILE_SCHEMA_VERSION,
     ACPAgentProfile,
@@ -26,6 +27,7 @@ from openhands.sdk.profiles.agent_profile import (
     AgentProfileBase,
     _agent_profile_discriminator,
 )
+from openhands.sdk.subagent.schema import AgentDefinition
 
 
 _ADAPTER: TypeAdapter[OpenHandsAgentProfile | ACPAgentProfile] = TypeAdapter(
@@ -968,4 +970,62 @@ def test_sandbox_rejects_empty_or_unknown_fields(sandbox: dict[str, str]) -> Non
     with pytest.raises(ValidationError):
         validate_agent_profile(
             {"name": "p", "llm_profile_ref": "default", "sandbox": sandbox}
+        )
+
+
+# ---------------------------------------------------------------------------
+# Subagent definitions: secret-free, provenance-free at rest
+# ---------------------------------------------------------------------------
+
+
+def _subagent_definition(**kwargs: object) -> AgentDefinition:
+    fields: dict[str, object] = {
+        "name": "reviewer",
+        "description": "Reviews a change",
+        "system_prompt": "Review the diff.",
+        "source": "/home/user/.openhands/agents/reviewer.md",
+        "level": "user",
+    }
+    fields.update(kwargs)
+    return AgentDefinition(**fields)
+
+
+def test_subagent_definitions_default_to_empty() -> None:
+    profile = OpenHandsAgentProfile(name="oh", llm_profile_ref="d")
+    assert profile.subagent_definitions == []
+
+    reloaded = validate_agent_profile({"name": "oh", "llm_profile_ref": "d"})
+    assert isinstance(reloaded, OpenHandsAgentProfile)
+    assert reloaded.subagent_definitions == []
+
+
+def test_subagent_definitions_round_trip_as_programmatic() -> None:
+    profile = OpenHandsAgentProfile(
+        name="oh",
+        llm_profile_ref="d",
+        subagent_definitions=[_subagent_definition()],
+    )
+
+    reloaded = validate_agent_profile(profile.model_dump(mode="json"))
+
+    assert isinstance(reloaded, OpenHandsAgentProfile)
+    assert [definition.name for definition in reloaded.subagent_definitions] == [
+        "reviewer"
+    ]
+    [definition] = reloaded.subagent_definitions
+    assert definition.system_prompt == "Review the diff."
+    assert definition.level == "programmatic"
+    assert definition.source is None
+    # Nothing host-specific survives serialization either.
+    assert reloaded.model_dump(mode="json")["subagent_definitions"][0]["source"] is None
+
+
+def test_subagent_definition_mcp_config_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="mcp_config"):
+        OpenHandsAgentProfile(
+            name="oh",
+            llm_profile_ref="d",
+            subagent_definitions=[
+                _subagent_definition(mcp_config={"fetch": MCPServer(command="fetch")})
+            ],
         )

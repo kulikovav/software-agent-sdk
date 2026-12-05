@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
@@ -29,6 +29,7 @@ from openhands.sdk.profiles.resolver import (
 )
 from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
 from openhands.sdk.skills import Skill
+from openhands.sdk.subagent.schema import AgentDefinition
 
 
 if TYPE_CHECKING:
@@ -72,6 +73,9 @@ class ResolvedLaunch:
 
     settings: OpenHandsAgentSettings | ACPAgentSettings
     profile: LaunchedAgentProfile | None = None
+    # Subagent definitions the resolved Agent Profile carries; the runtime
+    # registers them when it starts the conversation.
+    agent_definitions: list[AgentDefinition] = field(default_factory=list)
 
     @property
     def allowed_secrets(self) -> frozenset[str] | None:
@@ -135,6 +139,11 @@ def resolve(
             secret_refs=profile.secret_refs,
             integration_refs=profile.integration_refs,
             llm_profile_ref=llm_profile_ref,
+        ),
+        agent_definitions=(
+            list(profile.subagent_definitions)
+            if isinstance(profile, OpenHandsAgentProfile)
+            else []
         ),
     )
 

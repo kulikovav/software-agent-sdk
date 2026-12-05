@@ -41,7 +41,7 @@ from openhands.sdk.errors import (
     Unavailable,
 )
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
-from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
+from openhands.sdk.profiles.agent_profile_store import AgentProfileStoreProtocol
 from openhands.sdk.utils.cipher import Cipher
 
 
@@ -127,7 +127,7 @@ def get_llm_profile_store(stores: _Stores) -> LLMProfileStore:
     return stores.llm_profiles
 
 
-def get_agent_profile_store(stores: _Stores) -> AgentProfileStore:
+def get_agent_profile_store(stores: _Stores) -> AgentProfileStoreProtocol:
     return stores.agent_profiles
 
 

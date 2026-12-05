@@ -458,4 +458,8 @@ def save_profile_preserving_identity(
         else:
             profile = profile.model_copy(update={"id": uuid4()})
         store.save(profile, max_profiles=max_profiles)
-    return profile
+        # A remote store's canonical id and revision can differ from the local
+        # draft: the ingress mints the id and bumps the revision. Return what
+        # the store saved, so a pointer set from the result names the real
+        # profile.
+        return store.load(profile.name)

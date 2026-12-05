@@ -14,6 +14,7 @@ from pydantic import SecretStr
 
 from openhands.agent_server.api import create_app
 from openhands.agent_server.config import Config
+from openhands.agent_server.docker_runtime.routers import _strip_governed_mcp
 from openhands.agent_server.launch import (
     container_browser_enabled,
     forward_to_runtime,
@@ -30,7 +31,7 @@ from openhands.sdk.conversation.request import (
     AutomationBundle,
     StartConversationRequest,
 )
-from openhands.sdk.launch import finalize, preview_launch, resolve
+from openhands.sdk.launch import ResolvedLaunch, finalize, preview_launch, resolve
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.profiles import OpenHandsAgentProfile
@@ -41,6 +42,7 @@ from openhands.sdk.settings.model import (
     validate_agent_settings,
 )
 from openhands.sdk.skills import Skill
+from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.workspace import LocalWorkspace, RepoSource
 from tests.agent_server.conftest import client_context
@@ -343,6 +345,94 @@ def test_a_governed_start_forwards_its_repositories_to_the_container():
     )
 
     assert StartConversationRequest.model_validate(payload).repositories == repositories
+
+
+def test_a_forwarded_launch_carries_the_profile_subagents():
+    """The sandbox's agent server receives the profile's subagent definitions.
+
+    The container starts from the forwarded settings and never resolves the
+    profile, so the definitions must ride the start request. A request
+    definition wins on a name clash.
+    """
+    source = ResolvedLaunch(
+        settings=OpenHandsAgentSettings(),
+        agent_definitions=[
+            AgentDefinition(name="reviewer", system_prompt="From the profile."),
+            AgentDefinition(name="profile-only", system_prompt="Profile only."),
+        ],
+    )
+    request = StartConversationRequest(
+        agent_settings=source.settings.model_dump(mode="json"),
+        workspace=LocalWorkspace(working_dir="/workspace"),
+        agent_definitions=[
+            AgentDefinition(name="reviewer", system_prompt="From the request.")
+        ],
+    )
+
+    payload = forward_to_runtime(
+        request, source, {}, Cipher("container-key"), load_memory=False
+    )
+
+    forwarded = StartConversationRequest.model_validate(payload).agent_definitions
+    assert [definition.name for definition in forwarded] == [
+        "reviewer",
+        "profile-only",
+    ]
+    assert forwarded[0].system_prompt == "From the request."
+    assert forwarded[1].system_prompt == "Profile only."
+
+
+def test_governed_launch_drops_unresolvable_profile_references():
+    """A governed server carries no MCP servers and no meta-profiles.
+
+    The shared library hands over the ingress profile verbatim, so the launch
+    must drop those references before it resolves them. Otherwise a profile
+    that works on the ingress fails every governed launch.
+    """
+    profile = _save(
+        OpenHandsAgentProfile(
+            name="p",
+            llm_profile_ref="default",
+            mcp_server_refs=["missing"],
+            meta_profile_ref="missing",
+            enable_classify_and_switch_llm_tool=True,
+        )
+    )
+    ServerStores.from_config(Config()).llm_profiles.save(
+        "default",
+        LLM(model="parity-model", api_key=SecretStr("sk-parity")),
+        include_secrets=True,
+    )
+    settings = ServerStores.from_config(Config()).settings.load() or PersistedSettings()
+    stores = server_launch_stores(
+        settings, ServerStores.from_config(Config()), None, governed=True
+    )
+
+    resolved = launch_source(
+        StartConversationRequest(
+            agent_profile_id=profile.id,
+            workspace=LocalWorkspace(working_dir="/workspace"),
+        ),
+        lambda: stores,
+        None,
+    )
+
+    assert resolved.settings.mcp_config == {}
+    assert resolved.profile is not None
+
+
+def test_governed_mcp_strip_keeps_the_profile_subagents():
+    source = ResolvedLaunch(
+        settings=OpenHandsAgentSettings(
+            mcp_config={"fetch": MCPServer(command="echo", args=["fetch"])}
+        ),
+        agent_definitions=[AgentDefinition(name="reviewer")],
+    )
+
+    stripped, dropped = _strip_governed_mcp(source)
+
+    assert dropped == ["fetch"]
+    assert stripped.agent_definitions == source.agent_definitions
 
 
 def test_a_governed_start_forwards_its_bundle_and_plugin_config():

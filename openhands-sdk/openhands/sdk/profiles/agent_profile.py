@@ -33,6 +33,7 @@ from openhands.sdk.settings.model import (
     LLMSummarizingCondenserSettings,
     VerificationSettings,
 )
+from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.tool import Tool
 from openhands.sdk.tool.defaults import (
     drop_retired_tool_switches,
@@ -315,6 +316,15 @@ class OpenHandsAgentProfile(AgentProfileBase):
             "step. 1 = sequential (default)."
         ),
     )
+    subagent_definitions: list[AgentDefinition] = Field(
+        default_factory=list,
+        description=(
+            "Subagent definitions a launch from this profile registers. Each "
+            "definition is stored secret-free: a delegated subagent inherits "
+            "its parent's MCP servers, so an embedded ``mcp_config`` is "
+            "rejected rather than persisted."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -334,6 +344,31 @@ class OpenHandsAgentProfile(AgentProfileBase):
             return None
         reject_builtin_params(tools)
         return merge_duplicate_tools(tools)
+
+    @field_validator("subagent_definitions")
+    @classmethod
+    def _sanitize_subagent_definitions(
+        cls, definitions: list[AgentDefinition]
+    ) -> list[AgentDefinition]:
+        """Keep the profile secret-free and provenance-free at rest.
+
+        A delegated subagent inherits its parent's MCP servers, so an embedded
+        ``mcp_config`` is both useless and a place a secret could hide; it is
+        rejected. ``source`` would otherwise persist a host path, so it is
+        cleared and the level marks the definition as profile-supplied.
+        """
+        sanitized: list[AgentDefinition] = []
+        for definition in definitions:
+            if definition.mcp_config is not None:
+                raise ValueError(
+                    f"Subagent definition '{definition.name}' must not carry an "
+                    "mcp_config: a delegated subagent inherits its parent's MCP "
+                    "servers, and the profile holds no secret."
+                )
+            sanitized.append(
+                definition.model_copy(update={"source": None, "level": "programmatic"})
+            )
+        return sanitized
 
 
 class ACPAgentProfile(AgentProfileBase):
