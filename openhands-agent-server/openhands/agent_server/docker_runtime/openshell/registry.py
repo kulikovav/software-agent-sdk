@@ -31,6 +31,9 @@ from openhands.agent_server.docker_runtime.openshell.jobs import (
     OpenShellJobs,
     job_router,
 )
+from openhands.agent_server.docker_runtime.openshell.plugin_skills import (
+    seed_plugin_skills,
+)
 from openhands.agent_server.docker_runtime.provisioning import (
     MemoryScope,
     RuntimeIdentity,
@@ -316,6 +319,15 @@ class OpenShellConversationRegistry(DockerConversationRegistry):
                     identity.model_copy(update={"service_url": container.host})
                 )
             self._wait_until_ready(container)
+            # A saved URL can belong to a start that died before seeding. Retry
+            # the seed until the inner server has accepted the conversation.
+            if not (self.conversation_dir(conversation_id) / "meta.json").is_file():
+                count = seed_plugin_skills(
+                    container, _SANDBOX_PERSISTENCE, self.gateway
+                )
+                logger.info(
+                    "Prepared skills from %d plugins for sandbox %s", count, name
+                )
         except grpc.RpcError:
             # A gateway restart is not a failed start; keep the sandbox.
             raise

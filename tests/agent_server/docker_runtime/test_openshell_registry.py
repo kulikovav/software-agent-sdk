@@ -1,9 +1,13 @@
 import asyncio
 import json
+import subprocess
+import sys
+from pathlib import Path
 from typing import cast
 from uuid import UUID, uuid4
 
 import grpc
+import httpx
 import pytest
 from openshell import SandboxRef, SandboxStatusRef
 from openshell._proto import openshell_pb2 as pb, sandbox_pb2
@@ -11,6 +15,7 @@ from pydantic import SecretStr
 
 from openhands.agent_server.config import V1_SESSION_API_KEY_ENV, Config
 from openhands.agent_server.conversation_service import ConversationService
+from openhands.agent_server.docker_runtime.openshell import plugin_skills
 from openhands.agent_server.docker_runtime.openshell.client import OpenShellGateway
 from openhands.agent_server.docker_runtime.openshell.registry import (
     OpenShellContainer,
@@ -26,6 +31,7 @@ from openhands.agent_server.storage import Tier
 from openhands.sdk import LLM, Agent
 from openhands.sdk.conversation.request import ConversationContainerOptions
 from openhands.sdk.conversation.state import ConversationExecutionStatus
+from openhands.sdk.plugin import Plugin, disable_plugin, discovery, installed
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
 
@@ -136,7 +142,9 @@ filesystem_policy:
         conversation_runtime="openshell",
         conversations_path=tmp_path / "conversations",
         workspace_path=tmp_path / "workspaces",
-        openshell_tls_ca=str(tmp_path / "ca.crt"),
+        openshell_tls_ca=config_overrides.pop(
+            "openshell_tls_ca", str(tmp_path / "ca.crt")
+        ),
         openshell_policy=policy,
         openshell_policy_dir=str(policy_dir),
         secret_key=SecretStr("outer-key"),
@@ -205,6 +213,66 @@ def test_build_container_creates_a_sandbox_and_records_its_url(tmp_path, monkeyp
     )
 
     assert registry.provisioning.load(conversation_id).service_url == container.host
+
+
+def test_new_sandbox_can_load_plugin_skills_and_resources(tmp_path, monkeypatch):
+    plugin = tmp_path / "outer" / "with-skills"
+    skill = plugin / "skills" / "example"
+    (skill / "references").mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: example\ndescription: Example\n---\nUse the reference."
+    )
+    (skill / "references" / "guide.md").write_text("Example reference")
+    (skill / "references" / "ignored").symlink_to(tmp_path / "host-only")
+    (plugin / "hooks").mkdir()
+    (plugin / "hooks" / "hooks.json").write_text("{}")
+    (skill / ".mcp.json").write_text('{"mcpServers": {}}')
+    install_store = tmp_path / "installed"
+    for name in ("enabled-plugin", "disabled-plugin"):
+        directory = install_store / name
+        directory.mkdir(parents=True)
+        (directory / "skill.md").write_text(f"---\nname: {name}\n---\nExample.")
+    assert disable_plugin("disabled-plugin", installed_dir=install_store)
+    monkeypatch.setattr(discovery, "USER_PLUGINS_DIRS", [plugin.parent])
+    monkeypatch.setattr(installed, "DEFAULT_INSTALLED_PLUGINS_DIR", install_store)
+
+    state = tmp_path / "sandbox-state"
+    state.mkdir()
+    gateway = FakeGateway()
+    registry = make_registry(tmp_path, gateway, openshell_tls_ca=None)
+    monkeypatch.setattr(registry, "_wait_until_ready", lambda _: None)
+    monkeypatch.setattr(
+        "openhands.agent_server.docker_runtime.openshell.registry._SANDBOX_PERSISTENCE",
+        str(state),
+    )
+    conversation_id = uuid4()
+    identity = registry.provisioning.create(conversation_id)
+
+    def upload(url, *, params, headers, files, **kwargs):
+        assert url.endswith("/api/file/upload")
+        assert headers["X-Session-API-Key"] == identity.api_key.get_secret_value()
+        archive = state / str(params["path"]).rsplit("/", 1)[-1]
+        archive.write_bytes(files["file"][1].read())
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    def prepare_files(name, command):
+        assert name == registry.sandbox_name(conversation_id)
+        subprocess.run([sys.executable, *command[1:]], check=True)
+
+    monkeypatch.setattr(plugin_skills.httpx, "post", upload)
+    monkeypatch.setattr(gateway, "prepare_files", prepare_files)
+
+    registry._build_container(conversation_id)
+
+    sandbox_plugin = state / "plugins" / plugin.name
+    [loaded] = Plugin.load(sandbox_plugin).skills
+    assert loaded.source == str(sandbox_plugin / "skills" / "example" / "SKILL.md")
+    assert loaded.resources is not None and loaded.resources.references == ["guide.md"]
+    assert not (sandbox_plugin / "hooks").exists()
+    assert not (Path(loaded.source).parent / ".mcp.json").exists()
+    assert (state / "plugins" / "enabled-plugin" / "skill.md").is_file()
+    assert not (state / "plugins" / "disabled-plugin").exists()
+    assert not list(state.glob("*.tar.gz"))
 
 
 def test_a_conversation_can_select_another_policy(tmp_path, monkeypatch):
