@@ -543,6 +543,23 @@
           "unknown"
         ]
       ]
+    },
+    {
+      "category": "plugin-and-bundle-config",
+      "reason": "Plugin and automation bundle configs mirror openhands.sdk.plugin.PluginSource and Agent Server AutomationBundle free-form config JSON maps.",
+      "owner": "kulikovav",
+      "entries": [
+        [
+          "models/conversation.d.ts::interface:AutomationBundle/property:config::unknown",
+          "unknown",
+          "Record<string, unknown>"
+        ],
+        [
+          "models/conversation.d.ts::interface:PluginSource/property:config::unknown",
+          "unknown",
+          "Record<string, unknown> | null"
+        ]
+      ]
     }
   ]
 }

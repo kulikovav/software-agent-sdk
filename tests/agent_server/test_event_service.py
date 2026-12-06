@@ -4590,3 +4590,36 @@ def test_an_existing_workspace_is_used_unchanged(tmp_path):
     workspace = service._prepare_working_dir(service.stored.workspace)
 
     assert workspace is service.stored.workspace
+
+
+@pytest.mark.asyncio
+async def test_resumed_governed_conversation_does_not_create_sandbox_on_host(
+    tmp_path, monkeypatch
+):
+    """Starting an already-persisted governed record redirects ``/sandbox``."""
+    service = _service_with_workspace(tmp_path, "/sandbox")
+    conv_dir = tmp_path / "conversations" / service.stored.id.hex
+    conv_dir.mkdir(parents=True)
+    (conv_dir / "base_state.json").write_text("{}")
+
+    created: list[str] = []
+    real_mkdir = Path.mkdir
+
+    def refuse_outside_conversations(self, *args, **kwargs):
+        created.append(str(self))
+        if not self.resolve().is_relative_to((tmp_path / "conversations").resolve()):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", refuse_outside_conversations)
+    conv = _make_mock_conv()
+    with patch(
+        "openhands.agent_server.event_service.LocalConversation",
+        return_value=conv,
+    ) as conv_cls:
+        await service.start()
+
+    fallback = conv_dir / "workspace"
+    assert "/sandbox" not in created
+    assert conv_cls.call_args.kwargs["workspace"].working_dir == str(fallback)
+    await service.close()

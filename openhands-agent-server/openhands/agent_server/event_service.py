@@ -1465,12 +1465,6 @@ class EventService:
             lease_claim = self._lease.claim()
             self._lease_generation = lease_claim.generation
         await self._scrub_persisted_credentials()
-        workspace = self.stored.workspace
-        assert isinstance(workspace, LocalWorkspace)
-        workspace = self._prepare_working_dir(workspace)
-        await asyncio.to_thread(
-            self._prepare_workspace_dir, Path(workspace.working_dir)
-        )
         # base_state.json is the single source of truth for the agent. On resume
         # (base_state exists) pass ``agent=None`` so LocalConversation keeps the
         # persisted agent. On a new conversation the creating caller supplied the
@@ -1478,6 +1472,15 @@ class EventService:
         # agent is independent of the caller's object.
         base_state_exists = await asyncio.to_thread(
             (self.conversation_dir / BASE_STATE).exists
+        )
+        workspace = self.stored.workspace
+        assert isinstance(workspace, LocalWorkspace)
+        if base_state_exists or self.agent is None:
+            # Guard resumed/copied records (e.g. /sandbox from a governed run)
+            # without redirecting brand-new local workspaces the caller picked.
+            workspace = self._prepare_working_dir(workspace)
+        await asyncio.to_thread(
+            self._prepare_workspace_dir, Path(workspace.working_dir)
         )
         if base_state_exists:
             agent: AgentBase | None = None
