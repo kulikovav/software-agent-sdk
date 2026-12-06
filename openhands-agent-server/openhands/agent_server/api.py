@@ -62,6 +62,7 @@ from openhands.agent_server.experimental_features_router import (
     experimental_features_router,
 )
 from openhands.agent_server.file_router import file_discovery_router, file_router
+from openhands.agent_server.git_providers import migrate_legacy_host_secrets
 from openhands.agent_server.git_router import git_router
 from openhands.agent_server.hooks_router import hooks_router
 from openhands.agent_server.init_router import (
@@ -425,6 +426,11 @@ async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
         # Non-deferred (legacy) path: build and enter the conversation
         # service as part of the lifespan, exactly as before.
         await run_store(reencrypt_stale_stores, context.stores)
+        await run_store(
+            migrate_legacy_host_secrets,
+            context.stores.settings,
+            context.stores.secrets,
+        )
         #
         # A key that came from the config file is visible only in ``config``;
         # in-process callers of this server read it from the environment.

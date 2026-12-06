@@ -669,6 +669,31 @@ def test_container_gets_the_hosts_experimental_feature_switches(tmp_path, monkey
     assert "OH_RUNTIME_EXPERIMENTAL_FEATURES" in command
 
 
+def test_container_gets_the_stored_git_provider_instances(tmp_path, monkeypatch):
+    runtime = registry(tmp_path, monkeypatch)
+
+    def store_instance(settings: PersistedSettings) -> PersistedSettings:
+        settings.update(
+            {
+                "misc_settings_diff": {
+                    "git_providers": {"gitlab": "https://git.example.test:8443/prefix"}
+                }
+            }
+        )
+        return settings
+
+    runtime.stores.settings.update(store_instance)
+
+    _, command, env = _build_container(runtime, monkeypatch, uuid4())
+
+    assert env["GITLAB_INSTANCE_URL"] == "https://git.example.test:8443/prefix"
+    assert env["GITLAB_INSTANCE_HOST"] == "git.example.test:8443"
+    assert ["-e", "GITLAB_INSTANCE_URL"] == command[
+        command.index("GITLAB_INSTANCE_URL") - 1 : command.index("GITLAB_INSTANCE_URL")
+        + 1
+    ]
+
+
 def test_worktree_root_resolves_identically_on_host_and_in_container(
     tmp_path, monkeypatch
 ):

@@ -43,6 +43,7 @@ from openhands.agent_server.docker_runtime.runtime_seed import (
     build_runtime_seed,
 )
 from openhands.agent_server.event_router import require_feature_enabled
+from openhands.agent_server.git_providers import with_instance_context
 from openhands.agent_server.launch import (
     forward_to_runtime,
     launch_error,
@@ -594,6 +595,13 @@ async def _prepare_forward(
             ),
             config.cipher,
         )
+    )
+    start = start.model_copy(
+        update={
+            "agent_launch_additions": with_instance_context(
+                start.agent_launch_additions, settings.misc_settings
+            )
+        }
     )
     if registry.governed:
         _refuse_model_key(start, source)

@@ -26,6 +26,7 @@ from openhands.agent_server.docker_runtime.storage import DockerRuntimeStorage
 from openhands.agent_server.experimental_features import (
     RUNTIME_EXPERIMENTAL_FEATURES_ENV,
 )
+from openhands.agent_server.git_providers import instance_environment
 from openhands.agent_server.launch import container_browser_enabled
 from openhands.agent_server.local_storage import remove_conversation_worktree
 from openhands.agent_server.models import (
@@ -706,6 +707,24 @@ class DockerConversationRegistry(ConversationRegistry):
             return {}
         return dict(settings.experimental_features) if settings else {}
 
+    def _instance_environment(self) -> dict[str, str]:
+        """The stored git provider instance variables, for a new container.
+
+        The container resolves its own tool set, so the host leaves the tools
+        alone. The variables go into the container's environment, and the
+        conversation's terminal tool inherits them.
+        """
+        try:
+            settings = self.stores.settings.load()
+        except (PermissionError, OSError):
+            logger.warning(
+                "Cannot read settings; the runtime starts without the git "
+                "provider instances",
+                exc_info=True,
+            )
+            return {}
+        return instance_environment(settings.misc_settings) if settings else {}
+
     def _build_container(self, conversation_id: UUID) -> ConversationContainer:
         identity = self.provisioning.load(conversation_id)
         options = identity.container or ConversationContainerOptions()
@@ -752,6 +771,8 @@ class DockerConversationRegistry(ConversationRegistry):
         )
         if "DEBUG" in os.environ:
             env["DEBUG"] = os.environ["DEBUG"]
+        instance_environment = self._instance_environment()
+        env.update(instance_environment)
 
         # Forward host observability configuration so the in-container agent
         # server initializes tracing with the same Laminar/OTEL backend.
@@ -776,6 +797,7 @@ class DockerConversationRegistry(ConversationRegistry):
             RUNTIME_EXPERIMENTAL_FEATURES_ENV,
             "DEBUG",
         ]
+        forwarded_env_names.extend(instance_environment)
         forwarded_env_names.extend(
             name for name in OBSERVABILITY_ENV_VARS if name in env
         )

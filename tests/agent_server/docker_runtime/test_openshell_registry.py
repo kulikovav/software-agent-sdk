@@ -27,6 +27,7 @@ from openhands.agent_server.models import (
     ConversationRuntimeStatus,
     StartConversationRequest,
 )
+from openhands.agent_server.persistence import PersistedSettings
 from openhands.agent_server.storage import Tier
 from openhands.sdk import LLM, Agent
 from openhands.sdk.conversation.request import ConversationContainerOptions
@@ -215,6 +216,29 @@ def test_build_container_creates_a_sandbox_and_records_its_url(tmp_path, monkeyp
     assert registry.provisioning.load(conversation_id).service_url == container.host
 
 
+def test_new_sandbox_gets_the_stored_git_provider_instances(tmp_path, monkeypatch):
+    gateway = FakeGateway()
+    registry = make_registry(tmp_path, gateway)
+    monkeypatch.setattr(registry, "_wait_until_ready", lambda container: None)
+    settings = PersistedSettings()
+    settings.update(
+        {
+            "misc_settings_diff": {
+                "git_providers": {"gitlab": "https://git.example.test"}
+            }
+        }
+    )
+    registry.stores.settings.save(settings)
+    conversation_id = uuid4()
+    registry.provisioning.create(conversation_id)
+
+    registry._build_container(conversation_id)
+
+    environment = gateway.created[0]["environment"]
+    assert environment["GITLAB_INSTANCE_URL"] == "https://git.example.test"
+    assert environment["GITLAB_INSTANCE_HOST"] == "git.example.test"
+
+
 def test_new_sandbox_can_load_plugin_skills_and_resources(tmp_path, monkeypatch):
     plugin = tmp_path / "outer" / "with-skills"
     skill = plugin / "skills" / "example"
@@ -266,6 +290,7 @@ def test_new_sandbox_can_load_plugin_skills_and_resources(tmp_path, monkeypatch)
 
     sandbox_plugin = state / "plugins" / plugin.name
     [loaded] = Plugin.load(sandbox_plugin).skills
+    assert loaded.source is not None
     assert loaded.source == str(sandbox_plugin / "skills" / "example" / "SKILL.md")
     assert loaded.resources is not None and loaded.resources.references == ["guide.md"]
     assert not (sandbox_plugin / "hooks").exists()

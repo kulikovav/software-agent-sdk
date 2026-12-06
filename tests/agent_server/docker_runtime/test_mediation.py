@@ -16,7 +16,7 @@ from openhands.agent_server.docker_runtime.registry import DockerConversationReg
 from openhands.agent_server.docker_runtime.routers import _prepare_forward
 from openhands.agent_server.launch import launch_source, target_launch_runtime
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM, Agent, Tool
 from openhands.sdk.context import AgentContext
 from openhands.sdk.conversation.request import (
     AgentLaunchAdditions,
@@ -136,6 +136,78 @@ async def test_a_governed_forward_injects_the_governance_context(tmp_path, monke
     )
     hooks = forwarded["hook_config"]["user_prompt_submit"]
     assert any(hook["name"] == "governance-notices" for hook in hooks[0]["hooks"])
+
+
+@pytest.mark.asyncio
+async def test_a_governed_forward_carries_the_instance_context(tmp_path, monkeypatch):
+    runtime_config = config(tmp_path, monkeypatch)
+    registry = _governed_registry(runtime_config)
+    settings = PersistedSettings()
+    settings.update(
+        {
+            "misc_settings_diff": {
+                "git_providers": {"gitlab": "https://git.example.test/prefix"}
+            }
+        }
+    )
+    registry.stores.settings.save(settings)
+    request = StartConversationRequest(
+        conversation_id=uuid4(),
+        workspace=LocalWorkspace(working_dir="/workspace"),
+        agent=Agent(
+            llm=LLM(model="test", api_key=_GOVERNED_KEY),
+            tools=[Tool(name="terminal")],
+        ),
+    )
+
+    plan = await _prepare_forward(
+        request.model_dump(mode="json", context={"expose_secrets": True}),
+        registry,
+        existing=False,
+    )
+    forwarded = plan.payload(
+        RuntimeProvisioningStore(runtime_config).create(uuid4()).cipher
+    )
+
+    suffix = forwarded["agent_launch_additions"]["system_message_suffix_append"]
+    assert "https://git.example.test/prefix" in suffix
+    assert "GITLAB_TOKEN" in suffix
+    # The variables reach the terminal through the sandbox environment, so the
+    # host leaves the forwarded tools as the caller wrote them.
+    assert forwarded["agent"]["tools"][0]["params"] == {}
+
+
+@pytest.mark.asyncio
+async def test_a_governed_forward_leaves_the_default_tool_set_to_the_sandbox(
+    tmp_path, monkeypatch
+):
+    runtime_config = config(tmp_path, monkeypatch)
+    registry = _governed_registry(runtime_config)
+    settings = PersistedSettings()
+    settings.update(
+        {
+            "misc_settings_diff": {
+                "git_providers": {"github": "https://ghe.example.test"}
+            }
+        }
+    )
+    registry.stores.settings.save(settings)
+    request = StartConversationRequest(
+        conversation_id=uuid4(),
+        workspace=LocalWorkspace(working_dir="/workspace"),
+        agent_settings=OpenHandsAgentSettings().model_dump(mode="json"),
+    )
+
+    plan = await _prepare_forward(
+        request.model_dump(mode="json", context={"expose_secrets": True}),
+        registry,
+        existing=False,
+    )
+    forwarded = plan.payload(
+        RuntimeProvisioningStore(runtime_config).create(uuid4()).cipher
+    )
+
+    assert forwarded["agent_settings"]["tools"] is None
 
 
 @pytest.mark.asyncio

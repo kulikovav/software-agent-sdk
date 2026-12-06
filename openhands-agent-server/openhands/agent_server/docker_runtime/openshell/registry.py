@@ -375,6 +375,7 @@ class OpenShellConversationRegistry(DockerConversationRegistry):
             value = os.environ.get(name)
             if value:
                 environment[name] = value
+        environment.update(self._instance_environment())
         return environment
 
     def _memory_token(self, identity: RuntimeIdentity) -> str | None:
