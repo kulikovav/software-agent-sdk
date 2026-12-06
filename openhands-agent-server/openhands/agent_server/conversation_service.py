@@ -49,6 +49,10 @@ from openhands.agent_server.experimental_features import (
     host_experimental_features,
 )
 from openhands.agent_server.git_identity import apply_git_identity
+from openhands.agent_server.git_providers import (
+    with_instance_context,
+    with_instance_environment,
+)
 from openhands.agent_server.launch import (
     is_codex_source,
     launch_source,
@@ -2071,13 +2075,16 @@ class ConversationService:
             if request.worktree
             else None
         )
+        additions = with_instance_context(
+            request.agent_launch_additions, settings.misc_settings
+        )
         launched = await asyncio.to_thread(
             lambda: finalize(
                 source,
                 live_launch_runtime(
                     self.acp_skill_sourcing, enable_browser=self.enable_browser
                 ),
-                additions=request.agent_launch_additions,
+                additions=additions,
                 extra_suffixes=[worktree.guidance] if worktree else (),
                 client_tools=client_tools,
                 experimental_feature_tools=experimental_feature_tools(
@@ -2103,6 +2110,9 @@ class ConversationService:
                 "The agent uses tools whose modules the agent server cannot "
                 f"import: {', '.join(missing_tools)}"
             )
+        launched = launched.with_agent(
+            with_instance_environment(launched.agent, settings.misc_settings)
+        )
         workspace = (
             await self._run_worktree_git(_create_conversation_worktree, worktree)
             if worktree is not None
