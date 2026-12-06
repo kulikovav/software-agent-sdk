@@ -279,6 +279,18 @@ class OpenShellGateway:
     def delete(self, name: str) -> None:
         self._client.delete(name, workspace=self.workspace, allow_missing=True)
 
+    def prepare_files(self, name: str, command: list[str]) -> None:
+        """Run a provisioning command in the Ready sandbox."""
+        result = self._client.exec(
+            name,
+            command,
+            workspace=self.workspace,
+            timeout_seconds=30,
+            no_login_shell=True,
+        )
+        if result.exit_code != 0:
+            raise RuntimeError(f"Could not install plugin skills in sandbox {name}")
+
     def read_file(self, name: str, path: str) -> str | None:
         """One file from a sandbox, or ``None`` when the read fails."""
         try:
