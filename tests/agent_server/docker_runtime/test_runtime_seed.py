@@ -48,7 +48,6 @@ def test_the_seed_copies_the_profile_without_host_only_references(stores):
             api_key=SecretStr("model-key"),
         ),
         include_secrets=True,
-        cipher=stores.cipher,
     )
     profile = OpenHandsAgentProfile(
         name="Review",
@@ -70,7 +69,7 @@ def test_the_seed_copies_the_profile_without_host_only_references(stores):
     assert seed.agent_profile["llm_profile_ref"] == "test-model"
     assert seed.llm_profile_name == "test-model"
     assert seed.llm.model == "litellm_proxy/test-model"
-    assert seed.llm.api_key is not None
+    assert isinstance(seed.llm.api_key, SecretStr)
     assert seed.llm.api_key.get_secret_value() == "model-key"
     assert seed.secrets == {"GITHUB_TOKEN": "gh-token"}
 

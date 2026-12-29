@@ -24,7 +24,10 @@ from openhands.agent_server.docker_runtime.mediation import materialize_secrets
 from openhands.agent_server.persistence import ServerStores
 from openhands.sdk.llm.llm import LLM
 from openhands.sdk.logger import get_logger
-from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
+from openhands.sdk.profiles.agent_profile import (
+    LaunchedAgentProfile,
+    OpenHandsAgentProfile,
+)
 from openhands.sdk.secret import SecretSource
 
 
@@ -66,7 +69,14 @@ def build_runtime_seed(
         return None
     try:
         profile = stores.agent_profiles.load(name)
-        llm = stores.llm_profiles.load(profile.llm_profile_ref, cipher=stores.cipher)
+        if not isinstance(profile, OpenHandsAgentProfile):
+            logger.warning(
+                "Launched agent profile %s is not an OpenHands profile; "
+                "the container starts without a stored profile",
+                name,
+            )
+            return None
+        llm = stores.llm_profiles.load(profile.llm_profile_ref)
     except (FileNotFoundError, ValueError) as exc:
         logger.warning(
             "Could not read the launch profile %s for the container: %s",

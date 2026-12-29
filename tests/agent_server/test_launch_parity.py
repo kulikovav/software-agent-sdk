@@ -418,6 +418,7 @@ def test_governed_launch_drops_unresolvable_profile_references():
         None,
     )
 
+    assert isinstance(resolved, ResolvedLaunch)
     assert resolved.settings.mcp_config == {}
     assert resolved.profile is not None
 
@@ -432,6 +433,7 @@ def test_governed_mcp_strip_keeps_the_profile_subagents():
 
     stripped, dropped = _strip_governed_mcp(source)
 
+    assert isinstance(stripped, ResolvedLaunch)
     assert dropped == ["fetch"]
     assert stripped.agent_definitions == source.agent_definitions
 

@@ -315,7 +315,7 @@ async def test_bridge_authenticates_upstream_with_the_inner_key_only(monkeypatch
     connections = []
 
     class Connect:
-        def __init__(self, url, *, additional_headers, subprotocols):
+        def __init__(self, url, *, additional_headers, subprotocols, ssl=None):
             connections.append((url, additional_headers))
 
         async def __aenter__(self):

@@ -28,7 +28,10 @@ from openhands.sdk.profiles.agent_profile import (
     OpenHandsAgentProfile,
     validate_agent_profile,
 )
-from openhands.sdk.profiles.agent_profile_store import ProfileLimitExceeded
+from openhands.sdk.profiles.agent_profile_store import (
+    ProfileLimitExceeded,
+    canonical_profile_name,
+)
 
 
 if TYPE_CHECKING:
@@ -174,13 +177,35 @@ class RemoteAgentProfileStore:
     def rename(self, old_name: str, new_name: str) -> None:
         self._request("POST", f"/{old_name}/rename", json_body={"new_name": new_name})
 
-    def set_llm_profile_ref(self, name: str, new_ref: str) -> None:
+    def set_llm_profile_ref(
+        self, name: str, new_ref: str, old_ref: str | None = None
+    ) -> None:
         # ponytail: a ref-only route on the ingress would keep the file store's
         # no-revision-bump edit. Until a second caller needs it, load + save is
         # enough; the cost is one revision bump per cascade.
         profile = self.load(name)
-        if isinstance(profile, OpenHandsAgentProfile):
-            self.save(profile.model_copy(update={"llm_profile_ref": new_ref}))
+        if not isinstance(profile, OpenHandsAgentProfile):
+            return
+        old_key = canonical_profile_name(old_ref or profile.llm_profile_ref or "")
+        update: dict[str, Any] = {}
+        rewrote_default = canonical_profile_name(profile.llm_profile_ref) == old_key
+        if rewrote_default:
+            update["llm_profile_ref"] = new_ref
+        refs = profile.available_llm_profile_refs
+        if isinstance(refs, list):
+            rewritten = [
+                new_ref
+                if isinstance(ref, str) and canonical_profile_name(ref) == old_key
+                else ref
+                for ref in refs
+            ]
+            if rewrote_default and new_ref not in rewritten:
+                rewritten.insert(0, new_ref)
+            deduped = list(dict.fromkeys(rewritten))
+            if deduped != refs:
+                update["available_llm_profile_refs"] = deduped
+        if update:
+            self.save(profile.model_copy(update=update))
 
     def name_for_id(self, profile_id: str | UUID) -> str | None:
         target = str(profile_id)

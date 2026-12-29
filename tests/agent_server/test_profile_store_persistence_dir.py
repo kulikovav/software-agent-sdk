@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from openhands.agent_server.config import Config, load_config
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
 from openhands.sdk.profiles import RemoteAgentProfileStore
+from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
 
 
 @pytest.fixture
@@ -51,6 +52,7 @@ def test_agent_profile_store_uses_persistence_dir(
     isolated_persistence_dir: Path,
 ) -> None:
     store = ServerStores.from_config(Config()).agent_profiles
+    assert isinstance(store, AgentProfileStore)
     assert store.base_dir == isolated_persistence_dir / "agent-profiles"
     assert store.list() == []
 
@@ -78,6 +80,7 @@ def test_agent_profile_store_falls_back_to_home(
     home_without_persistence_env: Path,
 ) -> None:
     store = ServerStores.from_config(Config()).agent_profiles
+    assert isinstance(store, AgentProfileStore)
     assert (
         store.base_dir == home_without_persistence_env / ".openhands" / "agent-profiles"
     )
@@ -115,6 +118,7 @@ def test_profile_stores_do_not_read_home_directory(
     stores = ServerStores.from_config(Config())
     llm = stores.llm_profiles
     agent = stores.agent_profiles
+    assert isinstance(agent, AgentProfileStore)
 
     # Both stores must materialize their own directory *inside* the
     # persistence dir, not anywhere else.

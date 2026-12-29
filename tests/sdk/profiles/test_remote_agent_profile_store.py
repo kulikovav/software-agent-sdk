@@ -80,7 +80,9 @@ def test_remote_store_uses_the_canonical_identity(monkeypatch):
     assert store.list() == ["default.json"]
 
     store.set_llm_profile_ref("default", "other-llm")
-    assert store.load("default").llm_profile_ref == "other-llm"
+    reloaded = store.load("default")
+    assert isinstance(reloaded, OpenHandsAgentProfile)
+    assert reloaded.llm_profile_ref == "other-llm"
 
     store.rename("default", "renamed")
     assert store.name_for_id(CANONICAL_ID) == "renamed"

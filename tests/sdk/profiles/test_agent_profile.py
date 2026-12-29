@@ -7,6 +7,7 @@ distinction. Adds the profile-specific contract: secret-free at rest.
 """
 
 import json
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -1065,8 +1066,8 @@ def test_sandbox_permission_level_rejects_an_empty_value() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _subagent_definition(**kwargs: object) -> AgentDefinition:
-    fields: dict[str, object] = {
+def _subagent_definition(**kwargs: Any) -> AgentDefinition:
+    fields: dict[str, Any] = {
         "name": "reviewer",
         "description": "Reviews a change",
         "system_prompt": "Review the diff.",

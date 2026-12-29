@@ -3,8 +3,8 @@ import base64
 import io
 import json
 import os
-import time
 import tarfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -56,7 +56,6 @@ from openhands.sdk.conversation.request import ConversationContainerOptions
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.errors import Unavailable, Unprocessable
 from openhands.sdk.git.utils import run_git_command
-from openhands.sdk.llm.llm import LLM
 from openhands.sdk.profiles.agent_profile import (
     LaunchedAgentProfile,
     OpenHandsAgentProfile,
@@ -1033,7 +1032,6 @@ def _profiled_start_app(tmp_path, monkeypatch):
             api_key=SecretStr("host-key"),
         ),
         include_secrets=True,
-        cipher=stores.cipher,
     )
     stores.agent_profiles.save(
         OpenHandsAgentProfile(

@@ -120,11 +120,6 @@
         "hash": "c813b420150ebdc58a521958ab0ebce7a2bebfd34e0f2e9da1fa6b4bdfa8e90c"
     },
     {
-        "file": "openhands-sdk/openhands/sdk/utils/files.py",
-        "name": "getattr",
-        "hash": "9a5d0f3abecca6d2b3809c4432327f6c70645b38dc12aa443f9be47cd7be0882"
-    },
-    {
         "file": "openhands-sdk/openhands/sdk/utils/models.py",
         "name": "getattr",
         "hash": "4ae7894724ea9bc08972cb068de033b798c1c5f2d1c0071b0b9c7cdf09af0d20"

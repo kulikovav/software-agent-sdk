@@ -469,9 +469,10 @@ async def start_docker_conversation(
         raise launch_error(exc) from exc
     except ValueError as exc:
         raise Unprocessable(str(exc)) from exc
-    except RuntimeArchivedError as exc:
+    except RuntimeExpiredError as exc:
         raise Gone(
-            "Conversation runtime was archived; its history is read-only"
+            "Conversation runtime expired; unarchiving cannot restore its workspace; "
+            "history is read-only",
         ) from exc
     except httpx.HTTPError as exc:
         if not existing:

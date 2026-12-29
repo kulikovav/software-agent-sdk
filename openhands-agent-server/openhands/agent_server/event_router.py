@@ -16,7 +16,6 @@ from fastapi import (
     Query,
     Request,
 )
-from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from openhands.agent_server.conversation_registry import ConversationRegistry

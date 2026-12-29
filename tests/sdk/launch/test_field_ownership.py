@@ -163,6 +163,8 @@ PROFILE_IDENTITY = {"schema_version", "id", "name", "revision", "agent_kind"}
 PROFILE_SCOPE = {"secret_refs", "integration_refs"}
 # Read by the host that provisions the sandbox; never resolved into settings.
 PROFILE_HOST = {"sandbox", "sandbox_grouping_strategy", "sandbox_permission_level"}
+# Carried onto ResolvedLaunch for the runtime to register, not into settings.
+PROFILE_LAUNCH = {"subagent_definitions"}
 
 SETTINGS_MODELS: dict[type[BaseModel], dict[str, Any]] = {
     OpenHandsAgentSettings: OPENHANDS_FIELDS,
@@ -227,7 +229,7 @@ def test_every_profile_owned_field_exists_on_the_profile(settings_model, profile
     ids=["openhands", "acp"],
 )
 def test_every_profile_field_has_a_use(settings_model, profile_model):
-    used = PROFILE_IDENTITY | PROFILE_SCOPE | PROFILE_HOST
+    used = PROFILE_IDENTITY | PROFILE_SCOPE | PROFILE_HOST | PROFILE_LAUNCH
     for path, owner in _leaves(SETTINGS_MODELS[settings_model]):
         if isinstance(owner, Profile):
             used.add(path.removeprefix("agent_context.").split(".")[0])

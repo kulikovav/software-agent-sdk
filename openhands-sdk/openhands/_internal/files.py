@@ -25,11 +25,10 @@ def atomic_write_text(path: Path, value: str, mode: int = 0o600) -> None:
     )
     temporary_path = Path(temporary_name)
     try:
-        fchmod = getattr(os, "fchmod", None)
-        if fchmod is None:
+        try:
+            os.fchmod(fd, mode)
+        except (AttributeError, TypeError):
             os.chmod(temporary_path, mode)
-        else:
-            fchmod(fd, mode)
         file = os.fdopen(fd, "w", encoding="utf-8")
         fd = -1
         with file:

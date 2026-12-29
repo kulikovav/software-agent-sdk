@@ -82,7 +82,9 @@ def _normalize_tool_call_indices(chunks: Iterable[Any]) -> None:
             tool_calls = (
                 delta.get("tool_calls") if isinstance(delta, dict) else delta.tool_calls
             )
-            choice_index = choice.index or 0
+            choice_index = (
+                choice.get("index") if isinstance(choice, dict) else choice.index
+            ) or 0
             for fragment in tool_calls or ():
                 if not fragment:
                     continue
